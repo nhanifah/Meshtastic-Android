@@ -17,14 +17,8 @@
 package org.meshtastic.core.network.radio
 
 import co.touchlab.kermit.Logger
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
-import org.meshtastic.core.common.util.handledLaunch
 import org.meshtastic.core.network.transport.StreamFrameCodec
 import org.meshtastic.core.repository.RadioTransport
 import org.meshtastic.core.repository.RadioTransportCallback
@@ -51,47 +45,14 @@ abstract class StreamTransport(protected val callback: RadioTransportCallback, p
 
     private val codec =
         StreamFrameCodec(onPacketReceived = { callback.handleFromRadio(it) }, logTag = "StreamTransport")
-    private val sendQueue = Channel<FramedSend>(capacity = MAX_PENDING_SENDS)
-
-    // A send's failure is inspected below: the worker's own cancellation is rethrown, a stray one only logged.
-    @Suppress("SuspendFunSwallowedCancellation")
-    private val sendWorker =
-        scope
-            .handledLaunch {
-                for (send in sendQueue) {
-                    val failure = runCatching {
-                        codec.frameAndSend(send.payload, send.writer, send.flusher)
-                    }
-                        .exceptionOrNull()
-                    try {
-                        when (failure) {
-                            null -> Unit
-
-                            is CancellationException ->
-                                if (!currentCoroutineContext().isActive) {
-                                    throw failure
-                                } else {
-                                    Logger.w(failure) { "StreamTransport: framed send cancelled" }
-                                }
-
-                            is Error -> throw failure
-
-                            else -> Logger.w(failure) { "StreamTransport: framed send failed" }
-                        }
-                    } finally {
-                        completeSend(send)
-                    }
-                }
-            }
-            .also { worker -> worker.invokeOnCompletion { drainAbandonedSends() } }
-
-    private fun drainAbandonedSends() {
-        sendQueue.close()
-        while (true) {
-            val abandoned = sendQueue.tryReceive().getOrNull() ?: break
-            completeSend(abandoned)
-        }
-    }
+    private val sendQueue =
+        SerialSendQueue<FramedSend>(
+            scope = scope,
+            capacity = MAX_PENDING_SENDS,
+            label = "StreamTransport",
+            send = { codec.frameAndSend(it.payload, it.writer, it.flusher) },
+            onFinished = { it.onCompletion() },
+        )
 
     /**
      * Closes admission and lets already-admitted frames finish before cancelling the worker as a bounded fallback.
@@ -102,10 +63,11 @@ abstract class StreamTransport(protected val callback: RadioTransportCallback, p
     override suspend fun close() {
         Logger.d { "Closing stream transport" }
         sendQueue.close()
-        val drained = withTimeoutOrNull(STREAM_CLOSE_DRAIN_TIMEOUT) { sendWorker.join() } != null
+        val drained = withTimeoutOrNull(STREAM_CLOSE_DRAIN_TIMEOUT) { sendQueue.join() } != null
         if (!drained) {
             Logger.w { "StreamTransport: framed send drain timed out after $STREAM_CLOSE_DRAIN_TIMEOUT" }
-            sendWorker.cancelAndJoin()
+            sendQueue.cancel()
+            sendQueue.join()
         }
     }
 
@@ -166,14 +128,13 @@ abstract class StreamTransport(protected val callback: RadioTransportCallback, p
         flusher: suspend () -> Unit = { flushBytes() },
         onCompletion: () -> Unit = {},
     ): Boolean {
-        val send = FramedSend(payload, writer, flusher, onCompletion)
-        val accepted = sendWorker.isActive && sendQueue.trySend(send).isSuccess
-        if (!accepted) completeSend(send)
+        val accepted = sendQueue.trySend(FramedSend(payload, writer, flusher, onCompletion))
+        if (!accepted) completeRejected(onCompletion)
         return accepted
     }
 
-    private fun completeSend(send: FramedSend) {
-        val failure = runCatching(send.onCompletion).exceptionOrNull()
+    private fun completeRejected(onCompletion: () -> Unit) {
+        val failure = runCatching(onCompletion).exceptionOrNull()
         when (failure) {
             null -> Unit
             is Error -> throw failure

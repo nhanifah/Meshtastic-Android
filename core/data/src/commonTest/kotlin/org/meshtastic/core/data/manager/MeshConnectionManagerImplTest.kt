@@ -224,7 +224,7 @@ class MeshConnectionManagerImplTest {
 
         manager = createManager(backgroundScope)
         radioConnectionState.value = ConnectionState.Connected
-        // Advance past PRE_HANDSHAKE_SETTLE_MS (100ms) but NOT the 30s stall guard timeout
+        // Stay well short of the 30s stall guard timeout
         advanceTimeBy(200)
 
         // First ToRadio should be a heartbeat, second should be want_config_id
@@ -241,31 +241,30 @@ class MeshConnectionManagerImplTest {
         )
     }
 
+    /**
+     * TR-05: the transports deliver writes in FIFO order, so the pre-handshake heartbeat no longer needs a sleep to get
+     * ahead of want_config_id. Both must be enqueued back to back, heartbeat first, without any virtual time passing.
+     */
     @Test
-    fun `Disconnect during pre-handshake settle cancels config start`() = runTest(testDispatcher) {
-        val sentPackets = mutableListOf<org.meshtastic.proto.ToRadio>()
-        every { packetHandler.sendToRadio(any<org.meshtastic.proto.ToRadio>()) } calls
-            { call ->
-                sentPackets.add(call.arg(0))
-            }
-        every { nodeManager.nodeDBbyNodeNum } returns emptyMap()
+    fun `pre-handshake heartbeat and config request are enqueued back to back without a settle sleep`() =
+        runTest(testDispatcher) {
+            val sentPackets = mutableListOf<org.meshtastic.proto.ToRadio>()
+            every { packetHandler.sendToRadio(any<org.meshtastic.proto.ToRadio>()) } calls
+                { call ->
+                    sentPackets.add(call.arg(0))
+                }
 
-        manager = createManager(backgroundScope)
-        radioConnectionState.value = ConnectionState.Connected
-        // Advance only 50ms — within the 100ms settle window
-        advanceTimeBy(50)
+            manager = createManager(backgroundScope)
+            radioConnectionState.value = ConnectionState.Connected
+            runCurrent()
 
-        // Should have sent only the heartbeat so far, not want_config_id
-        assertEquals(1, sentPackets.size, "Only heartbeat should be sent before settle completes")
-
-        // Disconnect before the settle delay completes — should cancel the pending config start
-        radioConnectionState.value = ConnectionState.Disconnected
-        advanceTimeBy(200)
-
-        // The want_config_id should NOT have been sent because the job was cancelled
-        val configPackets = sentPackets.filter { it.want_config_id != null }
-        assertEquals(0, configPackets.size, "want_config_id should not be sent after disconnect")
-    }
+            assertEquals(2, sentPackets.size, "heartbeat and want_config_id are both enqueued at once")
+            assertEquals(true, sentPackets[0].heartbeat != null, "the heartbeat is enqueued first")
+            assertEquals(
+                org.meshtastic.core.repository.HandshakeConstants.CONFIG_NONCE,
+                sentPackets[1].want_config_id,
+            )
+        }
 
     @Test
     fun `Disconnected state stops services`() = runTest(testDispatcher) {
@@ -685,6 +684,10 @@ class MeshConnectionManagerImplTest {
             runCurrent()
             radioConnectionState.value = ConnectionState.DeviceSleep
             runCurrent()
+            // Sleep for a second first, so the sleep timeout (armed now) falls due before the Stage 1
+            // handshake watchdog that the wake-up Connected below arms.
+            advanceTimeBy(1_000L)
+            runCurrent()
 
             observed.clear()
 
@@ -692,9 +695,9 @@ class MeshConnectionManagerImplTest {
             // waking up). Then let the timeout fire. The mutex ensures they don't race.
             radioConnectionState.value = ConnectionState.Connected
             runCurrent()
-            // Advance past the sleep timeout (ls_secs=0 + 30s base), but stop before the Stage 1
-            // handshake watchdog fires at roughly 30.1s after the wake-up Connected signal.
-            advanceTimeBy(30_050L)
+            // Advance past the sleep timeout (ls_secs=0 + 30s base, armed 1s before the wake-up), but
+            // stop before the Stage 1 handshake watchdog fires 30s after the wake-up Connected signal.
+            advanceTimeBy(29_500L)
             runCurrent()
 
             // The Connected transition should have cancelled the sleep timeout, so we should
@@ -710,9 +713,9 @@ class MeshConnectionManagerImplTest {
     @Test
     fun `Stage 1 config stall triggers transport restart and ends Disconnected`() = runTest(testDispatcher) {
         manager = createManager(backgroundScope)
-        // Disconnected -> Connected: handleConnected() sets Connecting, sends pre-handshake
-        // heartbeat, and (after PRE_HANDSHAKE_SETTLE_MS=100ms) calls startConfigOnly() which
-        // arms the Stage 1 stall guard (HANDSHAKE_TIMEOUT_STAGE1 = 30s).
+        // Disconnected -> Connected: handleConnected() sets Connecting, sends the pre-handshake
+        // heartbeat, then calls startConfigOnly() which arms the Stage 1 stall guard
+        // (HANDSHAKE_TIMEOUT_STAGE1 = 30s).
         radioConnectionState.value = ConnectionState.Connected
         advanceTimeBy(200)
         advanceUntilIdle()
@@ -769,9 +772,9 @@ class MeshConnectionManagerImplTest {
             // restartTransport() lambda whose StateFlow side-effect emissions race with the
             // flow collector under Mokkery, the test body itself drives the emissions in order.
             manager = createManager(backgroundScope)
-            // Disconnected -> Connected: handleConnected() sets Connecting, sends pre-handshake
-            // heartbeat, and (after PRE_HANDSHAKE_SETTLE_MS=100ms) calls startConfigOnly() which
-            // arms the Stage 1 stall guard (HANDSHAKE_TIMEOUT_STAGE1 = 30s).
+            // Disconnected -> Connected: handleConnected() sets Connecting, sends the pre-handshake
+            // heartbeat, then calls startConfigOnly() which arms the Stage 1 stall guard
+            // (HANDSHAKE_TIMEOUT_STAGE1 = 30s).
             radioConnectionState.value = ConnectionState.Connected
             advanceTimeBy(200)
             advanceUntilIdle()

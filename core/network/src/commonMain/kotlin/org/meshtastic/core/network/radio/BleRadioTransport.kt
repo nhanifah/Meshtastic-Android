@@ -38,9 +38,6 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.meshtastic.core.ble.BleConnection
@@ -82,8 +79,10 @@ private val CONNECTION_TIMEOUT = 15.seconds
 private val HEARTBEAT_DRAIN_DELAY = 200.milliseconds
 
 private val GATT_CLEANUP_TIMEOUT = 5.seconds
+
+/** Upper bound on toRadio writes waiting for the single write worker; shared with the stream transports. */
+internal const val BLE_MAX_PENDING_WRITES = StreamTransport.MAX_PENDING_SENDS
 private val BLE_WRITE_OPERATION_TIMEOUT = 10.seconds
-private const val BLE_MAX_PENDING_WRITES = 4
 private val BLE_OPERATION_DRAIN_TIMEOUT = 45.seconds
 
 // An active profile and one predecessor cleanup can each consume a drain budget before their bounded GATT releases.
@@ -186,14 +185,34 @@ class BleRadioTransport(
     private val connectionScope: CoroutineScope =
         CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext.job) + exceptionHandler)
     private val bleConnection: BleConnection = connectionFactory.create(connectionScope, address)
-    private val writeMutex: Mutex = Mutex()
-    private val writePermits = Semaphore(BLE_MAX_PENDING_WRITES)
     private val lifecycle =
         TransportLifecycleGate(
             "BLE",
             operationDrainTimeout = BLE_OPERATION_DRAIN_TIMEOUT,
             teardownTimeout = BLE_TEARDOWN_TIMEOUT,
         )
+
+    private class BleWrite(
+        val session: BleSession,
+        val packet: ByteArray,
+        val sessionLease: TransportLifecycleGate.OperationLease,
+        val transportLease: TransportLifecycleGate.OperationLease,
+    )
+
+    // One FIFO worker for every toRadio write (TR-05): the radio receives writes in the order they were admitted, and
+    // the backlog is bounded. It lives on connectionScope, which close() cancels only after admitted writes drained.
+    private val writeQueue =
+        SerialSendQueue<BleWrite>(
+            scope = connectionScope,
+            capacity = BLE_MAX_PENDING_WRITES,
+            label = "BleRadioTransport[${address.anonymize()}]",
+            send = { runBleWrite(it.session, it.packet) },
+            onFinished = {
+                it.sessionLease.release()
+                it.transportLease.release()
+            },
+        )
+    private val backlogFullReport = RateLimitedReport()
     private val activeSession = atomic<BleSession?>(null)
     private val sessionCleanupLock = SynchronizedObject()
     private var pendingSessionCleanup: Job? = null
@@ -221,7 +240,7 @@ class BleRadioTransport(
 
     // Guards against duplicate callbacks when multiple writes or a write + fromRadio failure
     // fire against the same stale session. Reset at the start of each attemptConnection().
-    // Write-path failures are serialized by writeMutex; fromRadio/logRadio .catch handlers run
+    // Write-path failures are serialized by the single write worker; fromRadio/logRadio .catch handlers run
     // on the flow collector coroutine and may race. Atomic CAS guarantees first-writer-wins —
     // only the caller that wins the compareAndSet(false, true) fires onDisconnect.
     private val sessionFailed = atomic(false)
@@ -768,49 +787,48 @@ class BleRadioTransport(
     override fun handleSendToRadio(p: ByteArray): Boolean = trySendToRadio(p, logUnavailable = true)
 
     private fun trySendToRadio(p: ByteArray, logUnavailable: Boolean): Boolean {
-        val transportLease = lifecycle.tryAcquire()
-        return if (transportLease == null) {
-            false
-        } else {
-            val session = activeSession.value
-            val sessionLease = session?.lifecycle?.tryAcquire()
-            val writePermit = session != null && sessionLease != null && writePermits.tryAcquire()
-            if (session == null || sessionLease == null || !writePermit || activeSession.value !== session) {
-                if (writePermit) writePermits.release()
-                sessionLease?.release()
-                transportLease.release()
-                if (!writePermit && session != null && sessionLease != null) {
-                    sendRejectionLogger(
-                        "[${address.anonymize()}] BLE write backlog is full, cannot admit ${p.size} bytes",
-                    )
-                } else if (logUnavailable) {
-                    sendRejectionLogger(
-                        "[${address.anonymize()}] toRadio characteristic unavailable, cannot send ${p.size} bytes",
-                    )
-                }
-                false
-            } else {
-                val sendJob = connectionScope.launch { runBleWrite(session, p) }
-                sendJob.invokeOnCompletion {
-                    writePermits.release()
-                    sessionLease.release()
-                    transportLease.release()
-                }
-                !sendJob.isCancelled
+        val transportLease = lifecycle.tryAcquire() ?: return false
+        val session = activeSession.value
+        val sessionLease = session?.lifecycle?.tryAcquire()
+        if (session == null || sessionLease == null || activeSession.value !== session) {
+            sessionLease?.release()
+            transportLease.release()
+            if (logUnavailable) {
+                sendRejectionLogger(
+                    "[${address.anonymize()}] toRadio characteristic unavailable, cannot send ${p.size} bytes",
+                )
+            }
+            return false
+        }
+        val admitted = writeQueue.trySend(BleWrite(session, p, sessionLease, transportLease))
+        if (!admitted) {
+            sessionLease.release()
+            transportLease.release()
+            // Rate-limited: a burst against a full backlog is one warning with a count, not one warning per write.
+            backlogFullReport.record()?.let { earlier ->
+                sendRejectionLogger(
+                    "[${address.anonymize()}] BLE write backlog is full, cannot admit ${p.size} bytes " +
+                        "($earlier more refused since the last report)",
+                )
             }
         }
+        return admitted
     }
 
     private suspend fun runBleWrite(session: BleSession, packet: ByteArray) {
-        // Admission bounds the number of queued writes. Start the per-write timeout only after this operation reaches
-        // the front of that bounded queue, so normal backlog does not masquerade as a dead BLE link. Four admitted
-        // writes at the worst-case 10s write bound fit inside the 45s lifecycle drain budget.
-        val completed = writeMutex.withLock {
+        // A write admitted for a generation that has since failed would only wait out its own timeout on a dead GATT
+        // handle; skipping it keeps a teardown drain bounded by one write timeout, whatever the backlog.
+        if (activeSession.value !== session) {
+            Logger.d { "[${address.anonymize()}] Skipping a queued write for a retired BLE profile generation" }
+            return
+        }
+        // The per-write timeout starts only when this write reaches the front of the FIFO queue, so normal backlog does
+        // not masquerade as a dead BLE link.
+        val completed =
             withTimeoutOrNull(BLE_WRITE_OPERATION_TIMEOUT) {
                 writePacket(session, packet)
                 true
             } == true
-        }
         if (!completed && activeSession.value === session) {
             handleFailure(RadioNotConnectedException("BLE write timed out after $BLE_WRITE_OPERATION_TIMEOUT"), session)
         }
