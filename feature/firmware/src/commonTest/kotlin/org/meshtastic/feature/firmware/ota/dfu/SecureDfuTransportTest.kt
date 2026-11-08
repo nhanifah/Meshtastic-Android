@@ -37,6 +37,7 @@ import org.meshtastic.core.testing.FakeBleWrite
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration
@@ -337,6 +338,30 @@ class SecureDfuTransportTest {
             "transferFirmware should succeed after INVALID_OBJECT retry: ${result.exceptionOrNull()}",
         )
         assertEquals(2, executeCount, "Should have tried EXECUTE twice")
+    }
+
+    /** Stands in for `OutOfMemoryError` and friends: an [Error] the object-retry loop must not retry. */
+    private class FatalTestError : Error("fatal")
+
+    @Test
+    fun `an Error during object transfer is not retried`() = runTest {
+        val env = createConnectedTransport()
+        val firmware = ByteArray(256) { it.toByte() }
+
+        var selectCount = 0
+        env.configureResponder(
+            DfuResponder(totalSize = firmware.size, totalCrc = DfuCrc32.calculate(firmware), firmwareData = firmware) {
+                    opcode ->
+                if (opcode == DfuOpcode.SELECT) {
+                    selectCount++
+                    throw FatalTestError()
+                }
+                null
+            },
+        )
+
+        assertFailsWith<FatalTestError> { env.transport.transferFirmware(firmware) {} }
+        assertEquals(1, selectCount, "an Error (e.g. OutOfMemoryError) must propagate, not be retried")
     }
 
     // -----------------------------------------------------------------------

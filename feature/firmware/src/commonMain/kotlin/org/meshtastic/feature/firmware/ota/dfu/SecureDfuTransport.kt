@@ -366,14 +366,15 @@ class SecureDfuTransport(
         data: ByteArray,
         onProgress: (suspend (Float) -> Unit)?,
     ) {
-        var lastError: Throwable? = null
+        var lastError: Exception? = null
         repeat(OBJECT_RETRY_COUNT) { attempt ->
             try {
                 transferObject(objectType, data, onProgress)
                 return
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Throwable) {
+            } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                // Exception, not Throwable: an Error such as OutOfMemoryError is not transient and must propagate.
                 lastError = e
                 Logger.w(e) { "DFU: Object transfer failed (attempt ${attempt + 1}/$OBJECT_RETRY_COUNT): ${e.message}" }
                 if (attempt < OBJECT_RETRY_COUNT - 1) delay(RETRY_DELAY)
