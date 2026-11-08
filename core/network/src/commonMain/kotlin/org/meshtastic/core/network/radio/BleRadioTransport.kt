@@ -468,7 +468,8 @@ class BleRadioTransport(
                 disconnectReason is DisconnectReason.LocalDisconnect
             }
         val connectionUptime = (nowMillis - gattConnectedAt).milliseconds
-        val wasStable = connectionUptime >= reconnectPolicy.minStableConnection
+        // An internal failure never counts as stable, however long the session ran; see isStableSession.
+        val wasStable = reconnectPolicy.isStableSession(connectionUptime, internalFailure)
 
         // Mirror the outcomes that make BleReconnectPolicy reset its own failure counter: both end the streak, so the
         // cache refresh must be re-armed here. It cannot be inferred from consecutiveFailures on the next attempt —
@@ -476,7 +477,7 @@ class BleRadioTransport(
         // without ever reaching the point where the counter is read.
         if (wasStable || wasIntentional) gattCacheInvalidationGate.onFailureStreakEnded()
 
-        if (!wasStable && !wasIntentional) {
+        if (!wasStable && !wasIntentional && internalFailure == null) {
             Logger.w {
                 "[${address.anonymize()}] Connection lasted only $connectionUptime " +
                     "(< ${reconnectPolicy.minStableConnection}) — treating as unstable"

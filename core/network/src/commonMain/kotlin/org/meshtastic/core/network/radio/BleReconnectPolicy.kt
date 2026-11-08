@@ -71,6 +71,16 @@ class BleReconnectPolicy(
     internal var consecutiveFailures: Int = 0
         private set
 
+    /**
+     * Whether a session that lasted [uptime] counts as stable, which ends the failure streak and resets the backoff.
+     *
+     * Stable means it stayed up for [minStableConnection] *and* did not end in an internal failure (a write/read error
+     * that forced the disconnect). A short threshold let a link that dropped every few seconds reset the counter on
+     * every drop and reconnect forever without backing off (TR-03).
+     */
+    fun isStableSession(uptime: Duration, internalFailure: Throwable?): Boolean =
+        internalFailure == null && uptime >= minStableConnection
+
     /** Processes the outcome of a connection attempt and returns the action the caller should take. */
     fun processOutcome(outcome: Outcome): Action = when (outcome) {
         is Outcome.Disconnected -> {
@@ -165,7 +175,12 @@ class BleReconnectPolicy(
          * mature than btleplug+CoreBluetooth, but the firmware-side cleanup constraint is the same.
          */
         val DEFAULT_SETTLE_DELAY = 3.seconds
-        val DEFAULT_MIN_STABLE_CONNECTION = 5.seconds
+
+        /**
+         * Uptime after which a session counts as stable. A minute is past the config handshake and a few heartbeats, so
+         * a radio that keeps dropping right after connecting escalates the backoff instead of resetting it.
+         */
+        val DEFAULT_MIN_STABLE_CONNECTION = 60.seconds
 
         internal val RECONNECT_BASE_DELAY = 5.seconds
         internal val RECONNECT_MAX_DELAY = 60.seconds
