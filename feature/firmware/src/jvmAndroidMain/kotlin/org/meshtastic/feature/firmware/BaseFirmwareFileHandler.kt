@@ -18,8 +18,12 @@ package org.meshtastic.feature.firmware
 
 import co.touchlab.kermit.Logger
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeoutConfig
+import io.ktor.client.plugins.retry
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.get
 import io.ktor.client.request.head
+import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
@@ -89,24 +93,36 @@ abstract class BaseFirmwareFileHandler(private val client: HttpClient, protected
                 Logger.w { "Refusing a download name outside the temp directory: $fileName" }
                 return@withContext null
             }
-            val response =
-                try {
-                    client.get(url)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
-                    Logger.w(e) { "Download failed for $url" }
-                    return@withContext null
-                }
-
-            if (!response.status.isSuccess()) {
-                Logger.w { "Download failed: ${response.status.value} for $url" }
-                return@withContext null
-            }
-
             if (!tempDir.exists()) tempDir.mkdirs()
-            downloadResponseToFile(response, targetFile, onProgress)
-            targetFile.toFirmwareArtifact()
+            try {
+                // prepareGet + execute keeps the body unread until the block copies it to disk; client.get() would
+                // read the whole image (a release zip is tens of MB) into memory first.
+                client
+                    .prepareGet(url) {
+                        // Per request, not on the shared client: a firmware image is large and its link can be slow.
+                        // A retry restarts the transfer from byte 0, and the retriever already has its own fallbacks.
+                        retry { noRetry() }
+                        // The API's whole-request deadline would cut off a large image on a slow link. The socket
+                        // timeout still applies, so a stalled transfer fails instead of hanging.
+                        timeout { requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS }
+                    }
+                    .execute { response ->
+                        if (!response.status.isSuccess()) {
+                            Logger.w { "Download failed: ${response.status.value} for $url" }
+                            null
+                        } else {
+                            downloadResponseToFile(response, targetFile, onProgress)
+                            targetFile.toFirmwareArtifact()
+                        }
+                    }
+            } catch (e: CancellationException) {
+                targetFile.delete()
+                throw e
+            } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                Logger.w(e) { "Download failed for $url" }
+                targetFile.delete()
+                null
+            }
         }
 
     override suspend fun extractFirmware(
