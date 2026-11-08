@@ -224,8 +224,14 @@ class TcpRadioTransportTest {
         }
     }
 
+    /**
+     * TR-01: a hung send used to stop this one-shot transport for good. Nothing in the service recreates a TCP
+     * transport after a transient disconnect (the BLE-only liveness restart skips it, and `startTransportLocked()`
+     * returns early while the dead transport is still published), so one Wi-Fi stall left the link in DeviceSleep until
+     * the user reconnected by hand. The timeout must instead drop the socket and re-enter the connection retry loop.
+     */
     @Test
-    fun `operation timeout stops a connection before another send can be admitted`() = runTest {
+    fun `operation timeout reconnects the connection instead of stopping it for good`() = runTest {
         val sendStarted = CompletableDeferred<Unit>()
         val releaseSend = CompletableDeferred<Unit>()
         val connection =
@@ -243,13 +249,23 @@ class TcpRadioTransportTest {
             runCurrent()
             sendStarted.await()
 
+            // The reconnect drops the old socket synchronously; nothing is admitted until the new one is up.
+            connection.connected = false
             advanceTimeBy(TcpRadioTransport.OPERATION_TIMEOUT.inWholeMilliseconds)
             runCurrent()
 
-            assertEquals(1, connection.stops)
-            transport.start()
-            assertEquals(1, connection.starts, "a stopped TCP transport must not be restarted in place")
+            assertEquals(0, connection.stops, "a send timeout must not stop the transport permanently")
+            assertEquals(2, connection.starts, "a send timeout must re-enter the connection retry loop")
             assertFalse(transport.handleSendToRadio(byteArrayOf(4, 5, 6)))
+
+            // Once the retry loop has a fresh socket, sends are admitted again on the same transport.
+            connection.sendStarted = null
+            connection.releaseSend = null
+            connection.connected = true
+            val payload = byteArrayOf(7, 8, 9)
+            assertTrue(transport.handleSendToRadio(payload))
+            runCurrent()
+            assertEquals(listOf(payload.toList()), connection.sentPackets.map(ByteArray::toList))
         } finally {
             releaseSend.complete(Unit)
             transport.close()

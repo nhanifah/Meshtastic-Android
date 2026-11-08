@@ -310,7 +310,8 @@ class BleRadioTransportReconnectCrashTest {
             advanceTimeBy(4_000L)
             assertTrue(connection.connectAndAwaitCalls == 1, "First connect must happen during initial start window")
 
-            // Stay connected long enough to be considered stable (> minStableConnection = 5 s).
+            // Stay connected for a while. Uptime is measured on the wall clock, so the session counts as unstable here
+            // either way; the reconnect below must happen regardless of stability.
             advanceTimeBy(10_000L)
 
             // Simulate the firmware dying mid-session — the same path a node power-cycle takes.

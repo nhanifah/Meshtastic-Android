@@ -54,6 +54,7 @@ import org.meshtastic.core.ble.DisconnectReason
 import org.meshtastic.core.ble.MeshtasticBleConstants.SERVICE_UUID
 import org.meshtastic.core.ble.MeshtasticRadioProfile
 import org.meshtastic.core.ble.classifyBleException
+import org.meshtastic.core.ble.isBlePermissionFailure
 import org.meshtastic.core.ble.retryBleOperation
 import org.meshtastic.core.ble.toMeshtasticRadioProfile
 import org.meshtastic.core.common.util.nowMillis
@@ -230,6 +231,9 @@ class BleRadioTransport(
     // toggles the connection off; until then, retry forever with the policy's exponential-backoff cap (60 s).
     private val reconnectPolicy = BleReconnectPolicy(maxFailures = Int.MAX_VALUE)
 
+    /** Process-wide record of recent GATT releases; replaced in tests so wall-clock state cannot leak between them. */
+    internal var gattReleaseTracker: GattReleaseTracker = GattReleaseTracker.shared
+
     // Because the loop above never gives up, a stale platform GATT cache would otherwise retry forever without
     // recovering (issue #6685). This gate decides when a long failure streak has earned one cache refresh.
     private val gattCacheInvalidationGate = GattCacheInvalidationGate()
@@ -273,7 +277,8 @@ class BleRadioTransport(
                     } catch (e: Exception) {
                         val failureTime = (nowMillis - connectionStartTime).milliseconds
                         Logger.w(e) { "[${address.anonymize()}] Failed to connect after $failureTime" }
-                        BleReconnectPolicy.Outcome.Failed(e)
+                        // A revoked permission fails every retry identically; give up and tell the user (TR-06).
+                        BleReconnectPolicy.Outcome.Failed(e, isPermanent = e.isBlePermissionFailure())
                     }
                 },
                 onTransientDisconnect = { error ->
@@ -297,6 +302,9 @@ class BleRadioTransport(
                         callback.onDisconnect(isPermanent = true, errorMessage = msg)
                     }
                 },
+                // Settle only for what a recent GATT release still needs; a first connect starts at once (TR-11).
+                initialSettleDelay =
+                gattReleaseTracker.remainingSettle(address, BleReconnectPolicy.DEFAULT_SETTLE_DELAY),
             )
         }
     }
@@ -357,7 +365,10 @@ class BleRadioTransport(
         val state = bleConnection.connectAndAwait(device, CONNECTION_TIMEOUT)
 
         if (state !is BleConnectionState.Connected) {
-            throw RadioNotConnectedException("Failed to connect to device at address ${address.anonymize()}")
+            // Keep the platform cause so the attempt can be classified (a SecurityException is permanent).
+            val cause =
+                ((state as? BleConnectionState.Disconnected)?.reason as? DisconnectReason.ConnectionFailed)?.cause
+            throw RadioNotConnectedException("Failed to connect to device at address ${address.anonymize()}", cause)
         }
 
         // GATT cache invalidation has two triggers, both repaired the same way — refresh the platform's cached
@@ -445,6 +456,7 @@ class BleRadioTransport(
         val disconnectedState =
             bleConnection.connectionState.filterIsInstance<BleConnectionState.Disconnected>().first()
         val disconnectReason = disconnectedState.reason
+        gattReleaseTracker.recordRelease(address)
         if (isFullyConnected) {
             isFullyConnected = false
             onDisconnected(session)
@@ -468,7 +480,8 @@ class BleRadioTransport(
                 disconnectReason is DisconnectReason.LocalDisconnect
             }
         val connectionUptime = (nowMillis - gattConnectedAt).milliseconds
-        val wasStable = connectionUptime >= reconnectPolicy.minStableConnection
+        // An internal failure never counts as stable, however long the session ran; see isStableSession.
+        val wasStable = reconnectPolicy.isStableSession(connectionUptime, internalFailure)
 
         // Mirror the outcomes that make BleReconnectPolicy reset its own failure counter: both end the streak, so the
         // cache refresh must be re-armed here. It cannot be inferred from consecutiveFailures on the next attempt —
@@ -476,7 +489,7 @@ class BleRadioTransport(
         // without ever reaching the point where the counter is read.
         if (wasStable || wasIntentional) gattCacheInvalidationGate.onFailureStreakEnded()
 
-        if (!wasStable && !wasIntentional) {
+        if (!wasStable && !wasIntentional && internalFailure == null) {
             Logger.w {
                 "[${address.anonymize()}] Connection lasted only $connectionUptime " +
                     "(< ${reconnectPolicy.minStableConnection}) — treating as unstable"
@@ -954,6 +967,9 @@ class BleRadioTransport(
             throw e
         } catch (e: Exception) {
             Logger.w(e) { "[${address.anonymize()}] Failed to disconnect during $phase" }
+        } finally {
+            // The firmware needs the settle delay to drop its side before the next transport connects.
+            gattReleaseTracker.recordRelease(address)
         }
     }
 
@@ -966,20 +982,22 @@ class BleRadioTransport(
     }
 
     private fun Throwable.toDisconnectReason(): Pair<Boolean, String> {
-        classifyBleException()?.let {
-            return it.isPermanent to it.message
+        if (isBlePermissionFailure()) return true to "Bluetooth permission denied; grant it and reconnect"
+        val bleInfo = classifyBleException()
+        return if (bleInfo != null) {
+            bleInfo.isPermanent to bleInfo.message
+        } else {
+            val msg =
+                when (this) {
+                    is RadioNotConnectedException -> this.message ?: "Device not found"
+
+                    is NoSuchElementException,
+                    is IllegalArgumentException,
+                    -> "Required characteristic missing"
+
+                    else -> this.message ?: this::class.simpleName ?: "Unknown"
+                }
+            false to msg
         }
-
-        val msg =
-            when (this) {
-                is RadioNotConnectedException -> this.message ?: "Device not found"
-
-                is NoSuchElementException,
-                is IllegalArgumentException,
-                -> "Required characteristic missing"
-
-                else -> this.message ?: this::class.simpleName ?: "Unknown"
-            }
-        return false to msg
     }
 }

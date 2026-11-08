@@ -51,6 +51,7 @@ import org.meshtastic.core.model.MqttJsonPayload
 import org.meshtastic.core.model.NodeAddress
 import org.meshtastic.core.model.util.decodeOrNull
 import org.meshtastic.core.model.util.subscribeList
+import org.meshtastic.core.network.transport.ReconnectBackoff
 import org.meshtastic.core.repository.NodeRepository
 import org.meshtastic.core.repository.RadioConfigRepository
 import org.meshtastic.mqtt.ConnectionState
@@ -69,6 +70,7 @@ import org.meshtastic.mqtt.transport.ws.WebSocketTransportFactory
 import org.meshtastic.proto.ModuleConfig
 import org.meshtastic.proto.MqttClientProxyMessage
 import org.meshtastic.proto.ServiceEnvelope
+import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
 @Single(binds = [MQTTRepository::class])
@@ -85,6 +87,7 @@ class MQTTRepositoryImpl(
         buildConfigProvider: org.meshtastic.core.common.BuildConfigProvider,
         dispatchers: CoroutineDispatchers,
         mqttClientFactory: (MqttClientSetup) -> MqttClientSession,
+        reconnectBackoff: ReconnectBackoff = DEFAULT_RECONNECT_BACKOFF,
     ) : this(
         radioConfigRepository = radioConfigRepository,
         nodeRepository = nodeRepository,
@@ -92,6 +95,7 @@ class MQTTRepositoryImpl(
         dispatchers = dispatchers,
     ) {
         this.mqttClientFactory = mqttClientFactory
+        this.reconnectBackoff = reconnectBackoff
     }
 
     companion object {
@@ -99,12 +103,10 @@ class MQTTRepositoryImpl(
         private const val DEFAULT_TOPIC_LEVEL = "/2/e/"
         private const val JSON_TOPIC_LEVEL = "/2/json/"
         private const val DEFAULT_SERVER_ADDRESS = "mqtt.meshtastic.org"
-        private const val INITIAL_RECONNECT_DELAY_MS = 1000L
-        private const val MAX_RECONNECT_DELAY_MS = 30_000L
-        private const val RECONNECT_BACKOFF_MULTIPLIER = 2
     }
 
     private var mqttClientFactory: (MqttClientSetup) -> MqttClientSession = ::defaultMqttClientFactory
+    private var reconnectBackoff: ReconnectBackoff = DEFAULT_RECONNECT_BACKOFF
     private val scope = CoroutineScope(dispatchers.default + SupervisorJob())
     private val activeSession = MutableStateFlow<ActiveMqttSession?>(null)
 
@@ -169,7 +171,7 @@ class MQTTRepositoryImpl(
         // autoReconnect handles subsequent drops and re-subscribes internally.
         val connectJob =
             launch(start = CoroutineStart.LAZY) {
-                var reconnectDelay = INITIAL_RECONNECT_DELAY_MS
+                var attempt = 1
                 while (isActiveSession(session)) {
                     val result = safeCatching {
                         if (!isActiveSession(session)) return@launch
@@ -211,16 +213,15 @@ class MQTTRepositoryImpl(
                             //
                             // Anything else landing here is unexpected — a fault in our own connect/subscribe setup
                             // rather than the peer's — so it keeps reporting.
+                            // Full jitter: the default broker is shared by every client, so retries after a broker
+                            // restart must not arrive in lockstep.
+                            val reconnectDelay = reconnectBackoff.delayFor(attempt++)
                             if (failure.isExpectedMqttRetryFailure()) {
-                                Logger.w(failure) { "MQTT connect failed, retrying in ${reconnectDelay}ms" }
+                                Logger.w(failure) { "MQTT connect failed, retrying in $reconnectDelay" }
                             } else {
-                                Logger.e(failure) {
-                                    "MQTT connect failed unexpectedly, retrying in ${reconnectDelay}ms"
-                                }
+                                Logger.e(failure) { "MQTT connect failed unexpectedly, retrying in $reconnectDelay" }
                             }
                             delay(reconnectDelay)
-                            reconnectDelay =
-                                (reconnectDelay * RECONNECT_BACKOFF_MULTIPLIER).coerceAtMost(MAX_RECONNECT_DELAY_MS)
                         }
                     }
                 }
@@ -723,3 +724,14 @@ internal fun isUndeliverableDownlink(payload: ByteArray, myId: String?): Boolean
     val hasNoPayload = packet != null && packet.decoded == null && packet.encrypted == null
     return hasNoPayload && !isGuarded
 }
+
+/**
+ * Retry schedule for the initial broker connect: 1 s doubling to 30 s, with full jitter because the default broker is
+ * shared by every Meshtastic client and a broker restart would otherwise bring them all back in lockstep.
+ */
+private val DEFAULT_RECONNECT_BACKOFF =
+    ReconnectBackoff(
+        initial = 1.seconds,
+        max = 30.seconds,
+        jitter = ReconnectBackoff.Jitter.Full,
+    )

@@ -22,6 +22,7 @@ import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.withTimeoutOrNull
 import org.meshtastic.core.common.util.handledLaunch
@@ -175,19 +176,15 @@ internal constructor(
         } else {
             var completionRegistered = false
             try {
-                val job =
-                    scope.handledLaunch {
-                        val completed = withTimeoutOrNull(OPERATION_TIMEOUT) { block() } != null
-                        if (!completed) {
-                            Logger.w {
-                                "[${address.anonymizePublicHost()}] TCP $operation timed out after $OPERATION_TIMEOUT"
-                            }
-                            // Cancellation may leave a framed write partially emitted. Stopping this one-shot
-                            // transport forces the service reconnect path to create a fresh transport before another
-                            // send.
-                            stopTransport()
+                val job = scope.handledLaunch {
+                    val completed = withTimeoutOrNull(OPERATION_TIMEOUT) { block() } != null
+                    if (!completed) {
+                        Logger.w {
+                            "[${address.anonymizePublicHost()}] TCP $operation timed out after $OPERATION_TIMEOUT"
                         }
+                        reconnectAfterStall(stalledJob = coroutineContext.job)
                     }
+                }
                 synchronized(operationJobsLock) { operationJobs += job }
                 job.invokeOnCompletion {
                     synchronized(operationJobsLock) { operationJobs -= job }
@@ -197,6 +194,26 @@ internal constructor(
                 !job.isCancelled
             } finally {
                 if (!completionRegistered) lease.release()
+            }
+        }
+    }
+
+    /**
+     * Recovers from a stalled operation by dropping the socket and re-entering [TcpTransport]'s connection retry loop.
+     *
+     * Cancellation may have left a framed write partially emitted, so the stream cannot be reused; a fresh socket
+     * restarts framing cleanly. Stopping the transport instead would leave it dead for good: nothing in the service
+     * recreates a TCP transport after a transient disconnect (TR-01). Sibling operations still queued on the dead
+     * socket are cancelled first so none of them can write the tail of a frame onto the new one. A transport that is
+     * closing or already stopped is left alone.
+     */
+    private fun reconnectAfterStall(stalledJob: Job) {
+        lifecycle.runIfOpen {
+            if (!transportStopped.value) {
+                val siblings = synchronized(operationJobsLock) { operationJobs.filter { it !== stalledJob } }
+                siblings.forEach { it.cancel() }
+                Logger.i { "[${address.anonymizePublicHost()}] Reconnecting TCP after a stalled operation" }
+                transport.start(address)
             }
         }
     }
