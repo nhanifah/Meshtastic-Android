@@ -491,9 +491,7 @@ class PacketHandlerImpl(
             scope.handledLaunch(start = CoroutineStart.UNDISPATCHED) {
                 try {
                     while (connectionStateProvider.connectionState.value == ConnectionState.Connected) {
-                        val queuedPacket =
-                            queueMutex.withLock { queuedPackets.removeFirstOrNull().also { onQueueDepthChangedLocked() } }
-                                ?: break
+                        val queuedPacket = queueMutex.withLock { takeNextQueuedPacketLocked() } ?: break
                         processQueuedPacket(queuedPacket)
                     }
                 } finally {
@@ -578,6 +576,9 @@ class PacketHandlerImpl(
         onQueueDepthChangedLocked()
         return completePendingResponses(AwaitedSendStatus.TRANSPORT_STOPPED)
     }
+
+    private fun takeNextQueuedPacketLocked(): QueuedPacket? =
+        queuedPackets.removeFirstOrNull().also { onQueueDepthChangedLocked() }
 
     /** Publishes the backlog depth and warns once each time it climbs past [QUEUE_DEPTH_WARN_THRESHOLD]. */
     private fun onQueueDepthChangedLocked() {

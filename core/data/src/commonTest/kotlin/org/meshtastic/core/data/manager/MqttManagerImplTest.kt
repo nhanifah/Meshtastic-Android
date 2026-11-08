@@ -29,13 +29,13 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.receiveAsFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.meshtastic.core.common.di.asServiceScope
@@ -138,7 +138,9 @@ class MqttManagerImplTest {
                 harness.manager.startProxy(enabled = true, proxyToClientEnabled = true)
                 runCurrent()
 
-                repeat(BURST) { index -> upstream.trySend(MqttClientProxyMessage.Builder().also { it.topic = "msh/test/$index" }.build()) }
+                repeat(BURST) { index ->
+                    upstream.trySend(MqttClientProxyMessage.Builder().also { it.topic = "msh/test/$index" }.build())
+                }
                 advanceTimeBy(BURST * BoundedFakeTransport.WRITE_LATENCY_MS * 2)
                 runCurrent()
 
@@ -146,7 +148,10 @@ class MqttManagerImplTest {
                 assertEquals((0 until BURST).toList().take(delivered.size), delivered, "delivered in order")
                 assertEquals(BURST, delivered.size + harness.manager.downlinkDrops, "every message is accounted for")
                 assertEquals(BURST, delivered.size, "a backlog that drains is waited for, not dropped")
-                assertTrue(logs.messages(Severity.Warn).size <= 1, "at most one warning: ${logs.messages(Severity.Warn)}")
+                assertTrue(
+                    logs.messages(Severity.Warn).size <= 1,
+                    "at most one warning: ${logs.messages(Severity.Warn)}",
+                )
             } finally {
                 CapturingLogWriter.uninstall()
                 transport.stop()
@@ -202,7 +207,9 @@ class MqttManagerImplTest {
             // Mirrors PacketHandlerImpl.sendToRadio(ToRadio): a refused command is logged and dropped.
             every { handler.sendToRadio(any<ToRadio>()) } calls
                 {
-                    if (!offer(it.arg(0))) Logger.w { "sendToRadio dropped: no active transport accepted outbound command" }
+                    if (!offer(it.arg(0))) {
+                        Logger.w { "sendToRadio dropped: no active transport accepted outbound command" }
+                    }
                 }
             return handler
         }

@@ -777,8 +777,8 @@ class MeshMessageProcessorImplTest {
     }
 
     /**
-     * TR-07: inbound packet and firmware log rows are rendered from their stored proto when viewed, so the hot path must
-     * not render each one to text and store it a second time.
+     * TR-07: inbound packet and firmware log rows are rendered from their stored proto when viewed, so the hot path
+     * must not render each one to text and store it a second time.
      */
     @Test
     fun `packet and log record rows store the proto without a text copy`() = runTest(testDispatcher) {
@@ -800,7 +800,9 @@ class MeshMessageProcessorImplTest {
                 .build()
         val logRecord =
             FromRadio.Builder()
-                .also { wb -> wb.log_record = LogRecord.Builder().also { wb -> wb.message = "firmware line" }.build() }
+                .also { wb ->
+                    wb.log_record = LogRecord.Builder().also { wb -> wb.message = "firmware line" }.build()
+                }
                 .build()
 
         processor.handleReceivedMeshPacket(packet, myNodeNum)

@@ -28,7 +28,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -36,14 +39,11 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.yield
-import kotlin.random.Random
 import org.meshtastic.core.di.CoroutineDispatchers
 import org.meshtastic.core.network.transport.TcpTransport
 import org.meshtastic.core.repository.RadioTransportCallback
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -344,7 +344,9 @@ class TcpRadioTransportTest {
                 repeat(SEND_COUNT) { index ->
                     while (!transport.handleSendToRadio(index.encodeIndex())) yield()
                 }
-                withTimeout(30.seconds) { while (writeLock.withLock { connection.received.size } < SEND_COUNT) delay(5) }
+                withTimeout(30.seconds) {
+                    while (writeLock.withLock { connection.received.size } < SEND_COUNT) delay(5)
+                }
             }
             assertEquals((0 until SEND_COUNT).toList(), writeLock.withLock { connection.received.toList() })
         } finally {

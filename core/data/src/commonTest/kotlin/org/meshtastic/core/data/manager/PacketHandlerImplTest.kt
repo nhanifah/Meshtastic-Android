@@ -34,8 +34,8 @@ import io.kotest.property.checkAll
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -453,7 +453,8 @@ class PacketHandlerImplTest {
             val results =
                 (1..200).map { id -> handler.sendToRadio(MeshPacket.Builder().also { wb -> wb.id = id }.build()) }
 
-            // The worker owns the first packet (waiting for its QueueStatus); the bound applies to the backlog behind it.
+            // The worker owns the first packet (waiting for its QueueStatus); the bound applies to the backlog
+            // behind it.
             val admitted = PacketHandlerImpl.MAX_QUEUED_PACKETS + 1
             assertEquals(admitted, results.count { it }, "admitted packets")
             assertTrue(results.take(admitted).all { it }, "the earliest packets are the admitted ones")

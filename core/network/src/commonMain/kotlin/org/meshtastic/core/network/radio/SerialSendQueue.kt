@@ -45,7 +45,7 @@ internal class SerialSendQueue<T : Any>(
     scope: CoroutineScope,
     capacity: Int,
     private val label: String,
-    private val send: suspend (T) -> Unit,
+    send: suspend (T) -> Unit,
     private val onFinished: (T) -> Unit = {},
 ) {
     private val queue = Channel<T>(capacity)

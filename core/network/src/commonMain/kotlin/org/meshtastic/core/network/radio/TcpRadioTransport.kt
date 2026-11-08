@@ -185,21 +185,24 @@ internal constructor(
      */
     private fun launchConnectionOperation(operation: String, block: suspend () -> Unit): Boolean {
         val lease = lifecycle.tryAcquire() ?: return false
-        if (!transport.isConnected) {
-            lease.release()
-            return false
-        }
-        val admitted = operations.trySend(ConnectionOperation(operation, socketGeneration.value, block, lease))
-        if (!admitted) {
-            lease.release()
-            queueFullReport.record()?.let { earlier ->
-                Logger.w {
-                    "[${address.anonymizePublicHost()}] TCP send queue is full, refusing $operation " +
-                        "($earlier more refused since the last report)"
+        val admitted =
+            transport.isConnected &&
+                operations.trySend(
+                    ConnectionOperation(operation, socketGeneration.value, block, lease),
+                ).also { accepted ->
+                    if (!accepted) reportQueueFull(operation)
                 }
+        if (!admitted) lease.release()
+        return admitted
+    }
+
+    private fun reportQueueFull(operation: String) {
+        queueFullReport.record()?.let { earlier ->
+            Logger.w {
+                "[${address.anonymizePublicHost()}] TCP send queue is full, refusing $operation " +
+                    "($earlier more refused since the last report)"
             }
         }
-        return admitted
     }
 
     private suspend fun runOperation(operation: ConnectionOperation) {

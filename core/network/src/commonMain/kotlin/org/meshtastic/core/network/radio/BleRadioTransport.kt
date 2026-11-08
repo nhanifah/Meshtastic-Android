@@ -790,7 +790,7 @@ class BleRadioTransport(
         val transportLease = lifecycle.tryAcquire() ?: return false
         val session = activeSession.value
         val sessionLease = session?.lifecycle?.tryAcquire()
-        if (session == null || sessionLease == null || activeSession.value !== session) {
+        return if (session == null || sessionLease == null || activeSession.value !== session) {
             sessionLease?.release()
             transportLease.release()
             if (logUnavailable) {
@@ -798,16 +798,21 @@ class BleRadioTransport(
                     "[${address.anonymize()}] toRadio characteristic unavailable, cannot send ${p.size} bytes",
                 )
             }
-            return false
+            false
+        } else {
+            enqueueWrite(BleWrite(session, p, sessionLease, transportLease))
         }
-        val admitted = writeQueue.trySend(BleWrite(session, p, sessionLease, transportLease))
+    }
+
+    private fun enqueueWrite(write: BleWrite): Boolean {
+        val admitted = writeQueue.trySend(write)
         if (!admitted) {
-            sessionLease.release()
-            transportLease.release()
+            write.sessionLease.release()
+            write.transportLease.release()
             // Rate-limited: a burst against a full backlog is one warning with a count, not one warning per write.
             backlogFullReport.record()?.let { earlier ->
                 sendRejectionLogger(
-                    "[${address.anonymize()}] BLE write backlog is full, cannot admit ${p.size} bytes " +
+                    "[${address.anonymize()}] BLE write backlog is full, cannot admit ${write.packet.size} bytes " +
                         "($earlier more refused since the last report)",
                 )
             }
