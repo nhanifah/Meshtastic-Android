@@ -49,31 +49,38 @@ private fun MapBounds.toBoundingBox(): BoundingBox = BoundingBox(
  * Distances are measured in Web Mercator world pixels, the space clustering itself works in, rather than in degrees — a
  * degree of longitude is a very different distance at the top of the map than at the equator.
  */
-fun nodesByIsolation(nodes: List<Node>, zoom: Int, radiusPx: Int): List<Node> {
+fun nodesByIsolation(nodes: List<Node>, zoom: Int, radiusPx: Int): List<Node> =
+    isolationOrder(nodes, zoom, radiusPx).map { index -> nodes[index] }
+
+/**
+ * The indices of [nodes] in [nodesByIsolation] order. Depends only on where the nodes are, so a caller can keep it
+ * across updates that move nothing — battery, last heard, a new name.
+ */
+fun isolationOrder(nodes: List<Node>, zoom: Int, radiusPx: Int): List<Int> {
     val worldSize = TILE_SIZE * 2.0.pow(zoom)
     val pixels = nodes.map { it.worldPixel(worldSize) }
     val cells = mutableMapOf<Pair<Int, Int>, MutableList<Int>>()
     pixels.forEachIndexed { index, pixel -> cells.getOrPut(pixel.cell(radiusPx)) { mutableListOf() }.add(index) }
 
-    val none = BooleanArray(nodes.size)
-    return nodes.indices
-        .sortedBy { index -> neighboursWithin(index, pixels, cells, radiusPx, none).size }
-        .map { index -> nodes[index] }
+    // Counted once per node, before sorting: a sort selector runs on every comparison, which re-scanned each node's
+    // neighbourhood O(log n) times over.
+    val neighbourCounts = IntArray(nodes.size) { index -> neighboursWithin(index, pixels, cells, radiusPx) }
+    return nodes.indices.sortedBy { index -> neighbourCounts[index] }
 }
 
-/** The indices of every point still up for grabs within [radiusPx] of [index], including [index] itself. */
+/** How many points lie within [radiusPx] of [index], including [index] itself. */
 private fun neighboursWithin(
     index: Int,
     pixels: List<Pair<Double, Double>>,
     cells: Map<Pair<Int, Int>, List<Int>>,
     radiusPx: Int,
-    taken: BooleanArray,
-): List<Int> {
+): Int {
     val point = pixels[index]
     val (cellX, cellY) = point.cell(radiusPx)
     // Only the ring of cells a point within the radius could possibly fall in.
-    return CELL_RING.flatMap { (dx, dy) -> cells[cellX + dx to cellY + dy].orEmpty() }
-        .filter { candidate -> !taken[candidate] && pixels[candidate].isWithin(radiusPx, point) }
+    return CELL_RING.sumOf { (dx, dy) ->
+        cells[cellX + dx to cellY + dy].orEmpty().count { candidate -> pixels[candidate].isWithin(radiusPx, point) }
+    }
 }
 
 /** The nine cells whose contents can be within one cell's width of a point. */

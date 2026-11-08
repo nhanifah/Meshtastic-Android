@@ -49,7 +49,7 @@ import org.meshtastic.feature.map.maplibre.geojson.rememberFeatureSource
 import org.meshtastic.feature.map.maplibre.geojson.stackMembers
 import org.meshtastic.feature.map.maplibre.geojson.stacksToFeatureCollection
 import org.meshtastic.feature.map.maplibre.geojson.toClusterMembers
-import org.meshtastic.feature.map.maplibre.nodesByIsolation
+import org.meshtastic.feature.map.maplibre.isolationOrder
 import org.meshtastic.feature.map.maplibre.nodesInView
 import org.meshtastic.feature.map.maplibre.style.MapColors
 import org.meshtastic.feature.map.stackBadgeLabel
@@ -124,7 +124,12 @@ fun NodeLayers(
     // spatial property, so a node at the edge of the viewport with neighbours just outside it is not in fact alone;
     // and this keeps the O(n) grid pass keyed on the zoom rather than on the viewport, which changes every frame of
     // a pan. Narrowing afterwards is an order-preserving filter.
-    val rankedNodes = remember(tops, zoom) { nodesByIsolation(tops, zoom, CLUSTER_RADIUS) }
+    //
+    // Keyed on the positions alone: most node updates are telemetry or last-heard changes that move nothing, and those
+    // only swap the node objects in an order that still holds.
+    val topPositions = remember(tops) { tops.map { it.latitude to it.longitude } }
+    val isolation = remember(topPositions, zoom) { isolationOrder(tops, zoom, CLUSTER_RADIUS) }
+    val rankedNodes = remember(tops, isolation) { isolation.map { index -> tops[index] } }
     val chipNodes = remember(rankedNodes, visibleBounds) { nodesInView(rankedNodes, visibleBounds) }
 
     // getClusterExpansionZoom became a suspend function in maplibre-compose 0.15.0 (feature queries
