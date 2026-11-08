@@ -230,6 +230,9 @@ class BleRadioTransport(
     // toggles the connection off; until then, retry forever with the policy's exponential-backoff cap (60 s).
     private val reconnectPolicy = BleReconnectPolicy(maxFailures = Int.MAX_VALUE)
 
+    /** Process-wide record of recent GATT releases; replaced in tests so wall-clock state cannot leak between them. */
+    internal var gattReleaseTracker: GattReleaseTracker = GattReleaseTracker.shared
+
     // Because the loop above never gives up, a stale platform GATT cache would otherwise retry forever without
     // recovering (issue #6685). This gate decides when a long failure streak has earned one cache refresh.
     private val gattCacheInvalidationGate = GattCacheInvalidationGate()
@@ -297,6 +300,9 @@ class BleRadioTransport(
                         callback.onDisconnect(isPermanent = true, errorMessage = msg)
                     }
                 },
+                // Settle only for what a recent GATT release still needs; a first connect starts at once (TR-11).
+                initialSettleDelay =
+                gattReleaseTracker.remainingSettle(address, BleReconnectPolicy.DEFAULT_SETTLE_DELAY),
             )
         }
     }
@@ -445,6 +451,7 @@ class BleRadioTransport(
         val disconnectedState =
             bleConnection.connectionState.filterIsInstance<BleConnectionState.Disconnected>().first()
         val disconnectReason = disconnectedState.reason
+        gattReleaseTracker.recordRelease(address)
         if (isFullyConnected) {
             isFullyConnected = false
             onDisconnected(session)
@@ -955,6 +962,9 @@ class BleRadioTransport(
             throw e
         } catch (e: Exception) {
             Logger.w(e) { "[${address.anonymize()}] Failed to disconnect during $phase" }
+        } finally {
+            // The firmware needs the settle delay to drop its side before the next transport connects.
+            gattReleaseTracker.recordRelease(address)
         }
     }
 

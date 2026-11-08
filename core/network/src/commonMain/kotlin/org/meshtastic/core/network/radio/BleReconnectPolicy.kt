@@ -125,14 +125,20 @@ class BleReconnectPolicy(
      * @param attempt performs a single connection attempt and returns the outcome
      * @param onTransientDisconnect called when the policy decides to signal a transient disconnect
      * @param onPermanentDisconnect called when the policy gives up permanently
+     * @param initialSettleDelay settle applied before the first attempt only. Defaults to the full [settleDelay]; pass
+     *   less (down to zero) when no previous GATT session still needs to drain, e.g. the first connect after the user
+     *   picks a device. Later attempts always use [settleDelay].
      */
     suspend fun execute(
         attempt: suspend () -> Outcome,
         onTransientDisconnect: suspend (Throwable?) -> Unit,
         onPermanentDisconnect: suspend (Throwable?) -> Unit,
+        initialSettleDelay: Duration = settleDelay,
     ) {
+        var nextSettle = initialSettleDelay
         while (coroutineContext.isActive) {
-            delay(settleDelay)
+            delay(nextSettle)
+            nextSettle = settleDelay
 
             val outcome = attempt()
             val lastError = (outcome as? Outcome.Failed)?.error
@@ -165,8 +171,9 @@ class BleReconnectPolicy(
         const val DEFAULT_FAILURE_THRESHOLD = 3
 
         /**
-         * Delay applied before every connection attempt (including the first) so the BLE stack and the firmware-side
-         * GATT session have time to settle.
+         * Delay applied before every reconnect attempt so the BLE stack and the firmware-side GATT session have time to
+         * settle. The first attempt only waits for whatever part of it is still owed to a recent GATT release (see
+         * [GattReleaseTracker]), so a first connect from the device picker starts immediately.
          *
          * Empirically validated against the meshtastic-client KMP SDK probes (Apr 2026): with a 1.5 s pause between
          * disconnect→reconnect cycles, 3/5–4/5 attempts failed mid-handshake (Stage1Draining timeouts) because the

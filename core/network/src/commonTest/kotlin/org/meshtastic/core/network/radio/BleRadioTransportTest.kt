@@ -105,6 +105,48 @@ class BleRadioTransportTest {
         }
     }
 
+    /** TR-11: a first connect with no GATT session to drain must not sit through the 3 s reconnect settle delay. */
+    @Test
+    fun `first connect without a recent GATT release starts immediately`() = runTest {
+        val device = FakeBleDevice(address = address, name = "Test Device")
+        bluetoothRepository.bond(device)
+        scanner.emitDevice(device)
+        connection.connectException = RadioNotConnectedException("simulated failure")
+        val bleTransport = bleTransportOn(this, service)
+        bleTransport.gattReleaseTracker = GattReleaseTracker(clockMillis = { testScheduler.currentTime })
+
+        bleTransport.start()
+        try {
+            runCurrent()
+            assertEquals(1, connection.connectAndAwaitCalls, "the first attempt must not wait for the settle delay")
+        } finally {
+            bleTransport.close()
+        }
+    }
+
+    /** TR-11: a quick restart right after a GATT release still waits out the settle the firmware needs. */
+    @Test
+    fun `connect right after a GATT release still waits for the settle delay`() = runTest {
+        val device = FakeBleDevice(address = address, name = "Test Device")
+        bluetoothRepository.bond(device)
+        scanner.emitDevice(device)
+        connection.connectException = RadioNotConnectedException("simulated failure")
+        val tracker = GattReleaseTracker(clockMillis = { testScheduler.currentTime })
+        tracker.recordRelease(address)
+        val bleTransport = bleTransportOn(this, service)
+        bleTransport.gattReleaseTracker = tracker
+
+        bleTransport.start()
+        try {
+            runCurrent()
+            assertEquals(0, connection.connectAndAwaitCalls, "the firmware needs the settle after a recent release")
+            advanceTimeBy(BleReconnectPolicy.DEFAULT_SETTLE_DELAY.inWholeMilliseconds + 1)
+            assertEquals(1, connection.connectAndAwaitCalls)
+        } finally {
+            bleTransport.close()
+        }
+    }
+
     @Test
     fun `address returns correct value`() {
         val bleTransport =

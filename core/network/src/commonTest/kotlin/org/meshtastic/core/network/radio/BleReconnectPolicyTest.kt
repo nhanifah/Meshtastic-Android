@@ -25,6 +25,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -328,6 +329,94 @@ class BleReconnectPolicyTest {
         // Should have made some attempts but not reached maxFailures
         assertTrue(attemptCount > 0, "should have attempted at least once")
         assertTrue(attemptCount < 100, "should not have exhausted all failures — was cancelled")
+    }
+
+    // endregion
+
+    // region TR-11: settle delay only for reconnects
+
+    @Test
+    fun `first attempt skips the settle delay when no previous GATT session needs to drain`() = runTest {
+        val policy = BleReconnectPolicy(maxFailures = 1)
+        var firstAttemptAt = -1L
+
+        policy.execute(
+            attempt = {
+                firstAttemptAt = testScheduler.currentTime
+                BleReconnectPolicy.Outcome.Failed(RuntimeException("fail"))
+            },
+            onTransientDisconnect = {},
+            onPermanentDisconnect = {},
+            initialSettleDelay = Duration.ZERO,
+        )
+
+        assertEquals(0L, firstAttemptAt, "a first connect with nothing to drain must not wait for the settle delay")
+    }
+
+    @Test
+    fun `retries after the first attempt still wait for the full settle delay`() = runTest {
+        val policy = BleReconnectPolicy(maxFailures = 3, backoffStrategy = { 5.seconds })
+        val attemptTimes = mutableListOf<Long>()
+
+        policy.execute(
+            attempt = {
+                attemptTimes += testScheduler.currentTime
+                BleReconnectPolicy.Outcome.Failed(RuntimeException("fail"))
+            },
+            onTransientDisconnect = {},
+            onPermanentDisconnect = {},
+            initialSettleDelay = Duration.ZERO,
+        )
+
+        val settleMs = BleReconnectPolicy.DEFAULT_SETTLE_DELAY.inWholeMilliseconds
+        assertEquals(listOf(0L, 5_000L + settleMs, 2 * (5_000L + settleMs)), attemptTimes)
+    }
+
+    @Test
+    fun `a partially elapsed settle is shortened for the first attempt`() = runTest {
+        val policy = BleReconnectPolicy(maxFailures = 1)
+        var firstAttemptAt = -1L
+
+        policy.execute(
+            attempt = {
+                firstAttemptAt = testScheduler.currentTime
+                BleReconnectPolicy.Outcome.Failed(RuntimeException("fail"))
+            },
+            onTransientDisconnect = {},
+            onPermanentDisconnect = {},
+            initialSettleDelay = 1.seconds,
+        )
+
+        assertEquals(1_000L, firstAttemptAt)
+    }
+
+    @Test
+    fun `gatt release tracker owes only the unelapsed part of the settle`() {
+        var now = 10_000L
+        val tracker = GattReleaseTracker(clockMillis = { now })
+        val settle = BleReconnectPolicy.DEFAULT_SETTLE_DELAY
+
+        assertEquals(Duration.ZERO, tracker.remainingSettle("AA:BB", settle), "no release recorded yet")
+
+        tracker.recordRelease("aa:bb")
+        assertEquals(settle, tracker.remainingSettle("AA:BB", settle), "addresses match case-insensitively")
+
+        now += 1_000L
+        assertEquals(settle - 1.seconds, tracker.remainingSettle("AA:BB", settle))
+
+        now += 10_000L
+        assertEquals(Duration.ZERO, tracker.remainingSettle("AA:BB", settle))
+    }
+
+    @Test
+    fun `gatt release tracker stays bounded`() {
+        val tracker = GattReleaseTracker(clockMillis = { 0L }, capacity = 2)
+        tracker.recordRelease("A")
+        tracker.recordRelease("B")
+        tracker.recordRelease("C")
+
+        assertEquals(Duration.ZERO, tracker.remainingSettle("A", 3.seconds), "oldest address must be evicted")
+        assertEquals(3.seconds, tracker.remainingSettle("C", 3.seconds))
     }
 
     // endregion
