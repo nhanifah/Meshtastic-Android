@@ -459,11 +459,16 @@ class SharedRadioInterfaceService(
     override val serviceScope: CoroutineScope
         get() = _serviceScope
 
-    private var _serviceScope = CoroutineScope(dispatchers.io + SupervisorJob())
+    // Written under transportMutex but read without it (transports and the factory via serviceScope, the heartbeat via
+    // runningTransportId, setDeviceAddress via isStarted), so every field below is @Volatile: a stale read here means
+    // launching on an already-cancelled scope, which is a silent no-op (TR-12).
+    @Volatile private var _serviceScope = CoroutineScope(dispatchers.io + SupervisorJob())
 
     @Volatile private var radioTransport: RadioTransport? = null
-    private var runningTransportId: InterfaceId? = null
-    private var isStarted = false
+
+    @Volatile private var runningTransportId: InterfaceId? = null
+
+    @Volatile private var isStarted = false
 
     /**
      * True while an explicit connection lifecycle is active (set by [connect]/[setDeviceAddress], cleared by
@@ -1011,8 +1016,11 @@ class SharedRadioInterfaceService(
             try {
                 currentTransport?.close()
             } finally {
-                _serviceScope.cancel("stopping transport")
+                // Publish the replacement before cancelling the old scope, so a lock-free reader never sees a
+                // cancelled scope in the field: it gets either the old one (cancelled right after) or the new one.
+                val retiredScope = _serviceScope
                 _serviceScope = CoroutineScope(dispatchers.io + SupervisorJob())
+                retiredScope.cancel("stopping transport")
 
                 if (notifyPermanent && currentTransport != null) {
                     onDisconnect(isPermanent = true)

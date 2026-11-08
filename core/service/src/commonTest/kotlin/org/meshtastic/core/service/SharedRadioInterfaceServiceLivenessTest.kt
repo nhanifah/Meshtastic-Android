@@ -27,6 +27,7 @@ import dev.mokkery.answering.returns
 import dev.mokkery.every
 import dev.mokkery.matcher.any
 import dev.mokkery.mock
+import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +38,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -1690,6 +1692,51 @@ class SharedRadioInterfaceServiceLivenessTest {
      * and restartTransport() consults that gate as its first check. Without the gate, a racing handshake-induced
      * restart would silently resurrect a transport the user tore down.
      */
+    /**
+     * TR-12 / CC-08 stress: lock-free readers (transports reading serviceScope, senders racing teardown) run on real
+     * threads while the transport is cycled. The published scope must never be observed already cancelled — teardown
+     * now publishes the replacement before cancelling the old one — and every cycle must leave exactly one live
+     * transport. A visibility race is probabilistic, so this guards the invariant rather than reproducing a failure
+     * deterministically.
+     */
+    @Test
+    fun `restartTransport loop with concurrent sends and scope reads stays consistent`() = runTest(testDispatcher) {
+        clock = 0L
+        val service = createConnectedService("xAA:BB:CC:DD:EE:FF")
+        val running = atomic(true)
+        val cancelledScopeReads = atomic(0)
+        val reads = atomic(0)
+        try {
+            val readers =
+                List(STRESS_READERS) {
+                    launch(Dispatchers.Default) {
+                        while (running.value) {
+                            if (!service.serviceScope.isActive) cancelledScopeReads.incrementAndGet()
+                            reads.incrementAndGet()
+                            service.trySendToRadio(byteArrayOf(1, 2, 3))
+                        }
+                    }
+                }
+            repeat(STRESS_RESTARTS) {
+                service.restartTransport()
+                service.onConnect()
+            }
+            running.value = false
+            readers.forEach { it.join() }
+
+            assertTrue(reads.value > 0, "readers must have raced the restarts")
+            assertEquals(0, cancelledScopeReads.value, "a lock-free reader saw a cancelled serviceScope")
+            assertEquals(STRESS_RESTARTS + 1, createdTransports.size)
+            assertTrue(createdTransports.dropLast(1).all { it.closeCalled }, "every replaced transport must be closed")
+            assertFalse(createdTransports.last().closeCalled, "the current transport must stay open")
+            assertTrue(service.serviceScope.isActive)
+        } finally {
+            running.value = false
+            service.disconnect()
+            advanceTimeBy(1_000L)
+        }
+    }
+
     @Test
     fun `restartTransport is a no-op after explicit disconnect`() = runTest(testDispatcher) {
         clock = 0L
@@ -2600,3 +2647,6 @@ class SharedRadioInterfaceServiceLivenessTest {
         }
     }
 }
+
+private const val STRESS_READERS = 4
+private const val STRESS_RESTARTS = 200
