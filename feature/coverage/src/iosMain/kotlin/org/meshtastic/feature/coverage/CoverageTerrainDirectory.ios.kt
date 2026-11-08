@@ -29,4 +29,7 @@ internal actual fun coverageTerrainDirectory(): Path {
     return "$documents/terrain/coverage".toPath()
 }
 
+/** No iOS host has ever written the cache. */
+internal actual fun legacyCoverageTerrainDirectory(): Path? = null
+
 internal actual fun coverageFileSystem(): FileSystem = FileSystem.SYSTEM

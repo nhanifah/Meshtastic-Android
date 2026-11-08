@@ -22,8 +22,17 @@ import okio.Path.Companion.toPath
 import org.meshtastic.core.common.ContextServices
 import java.io.File
 
-/** App-internal storage, so cached terrain is private to the app and removed with it. */
+/**
+ * The app's cache directory: private to the app, removed with it, and reclaimable by the system under storage pressure
+ * — this is re-downloadable terrain, not user data. [CoverageTerrainBudget] caps it on top of that.
+ */
 internal actual fun coverageTerrainDirectory(): Path =
-    File(ContextServices.app.filesDir, "terrain/coverage").absolutePath.toPath()
+    File(ContextServices.app.cacheDir, COVERAGE_TERRAIN_DIR).absolutePath.toPath()
+
+/** Earlier versions kept the cache under `filesDir`, where nothing ever reclaimed it. */
+internal actual fun legacyCoverageTerrainDirectory(): Path? =
+    File(ContextServices.app.filesDir, COVERAGE_TERRAIN_DIR).absolutePath.toPath()
+
+private const val COVERAGE_TERRAIN_DIR = "terrain/coverage"
 
 internal actual fun coverageFileSystem(): FileSystem = FileSystem.SYSTEM

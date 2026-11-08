@@ -380,6 +380,49 @@ class WifiProvisionViewModelTest {
     }
 
     // -----------------------------------------------------------------------
+    // Silent device (CC-01): the UI must leave its loading phase with an error
+    // -----------------------------------------------------------------------
+
+    @Test
+    fun `connectToDevice leaves ConnectingBle with an error when no device is found`() = runTest {
+        viewModel.connectToDevice()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals(Phase.Idle, state.phase)
+        assertIs<WifiProvisionError.ConnectFailed>(state.error)
+    }
+
+    @Test
+    fun `scanNetworks leaves LoadingNetworks with an error when the device never replies`() = runTest {
+        scanner.emitDevice(FakeBleDevice("AA:BB:CC:DD:EE:FF"))
+        viewModel.connectToDevice()
+        advanceUntilIdle()
+
+        viewModel.scanNetworks()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals(Phase.Connected, state.phase)
+        assertIs<WifiProvisionError.ScanFailed>(state.error)
+    }
+
+    @Test
+    fun `provisionWifi leaves Provisioning with Failed status when the device never replies`() = runTest {
+        scanner.emitDevice(FakeBleDevice("AA:BB:CC:DD:EE:FF"))
+        viewModel.connectToDevice()
+        advanceUntilIdle()
+
+        viewModel.provisionWifi("Net", "pass")
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals(Phase.Connected, state.phase)
+        assertEquals(ProvisionStatus.Failed, state.provisionStatus)
+        assertIs<WifiProvisionError.ProvisionFailed>(state.error)
+    }
+
+    // -----------------------------------------------------------------------
     // Helpers
     // -----------------------------------------------------------------------
 

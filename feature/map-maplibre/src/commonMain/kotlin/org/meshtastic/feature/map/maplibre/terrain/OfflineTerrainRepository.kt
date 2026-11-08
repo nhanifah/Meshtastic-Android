@@ -54,16 +54,24 @@ import org.meshtastic.feature.map.terrain.TerrainTileStore
  * flavor's dependency graph, exactly what this module's own build.gradle.kts forbids. [default] is how every caller
  * reaches the same instance instead — a plain lazily-initialized singleton, not a DI one.
  *
- * Single region, not a list: see [OfflineTerrainRegion]'s own doc comment for why. A new [download] therefore replaces
- * whatever was there before — deleting the old tiles and manifest *before* fetching the first new one, not after. This
- * is a known, deliberate tradeoff, not an oversight: there is nowhere to stage the new region side-by-side with the old
- * one without doubling disk usage for the download's duration, so a [download] that later fails or is cancelled leaves
- * nothing downloaded rather than restoring what was there — [region] reports `null`, the same as if nothing had ever
- * been fetched.
+ * Single region, not a list: see [OfflineTerrainRegion]'s own doc comment for why. A new [download] replaces whatever
+ * was there before, but only once it is complete: tiles are fetched into a staging directory beside the live one, and
+ * swapped in by rename on [TerrainDownloadState.Complete]. A re-download that fails or is cancelled — the likely case
+ * on the weak signal that made someone want offline terrain — discards the staging copy and leaves the previous region
+ * working. The price is up to twice the region's disk usage while a re-download runs.
+ *
+ * The swap is a few renames, not one, so [loadIfNeeded] finishes or rolls back one a process death interrupted; see
+ * [TerrainRegionSwap].
  */
-class OfflineTerrainRepository(private val fileSystem: FileSystem, private val baseDir: Path) {
+class OfflineTerrainRepository(
+    private val fileSystem: FileSystem,
+    private val baseDir: Path,
+    /** Seam for tests to script tile fetches; production fetches from Mapterhorn. */
+    private val newExtractor: (TerrainTileStore) -> TerrainRegionExtractor = { TerrainRegionExtractor(it) },
+) {
 
-    private val store = TerrainTileStore(fileSystem, baseDir / TILES_DIR_NAME)
+    private val tilesDir = baseDir / TILES_DIR_NAME
+    private val store = TerrainTileStore(fileSystem, tilesDir)
 
     /** For reading tile bytes directly — [org.meshtastic.feature.map.maplibre.layers.ContourLayer]'s own use. */
     val tileStore: TerrainTileStore
@@ -71,14 +79,23 @@ class OfflineTerrainRepository(private val fileSystem: FileSystem, private val b
 
     private val manifestPath = baseDir / MANIFEST_FILE_NAME
     private val json = Json { ignoreUnknownKeys = true }
+    private val swap =
+        TerrainRegionSwap(
+            fileSystem = fileSystem,
+            tilesDir = tilesDir,
+            stagingDir = baseDir / STAGING_DIR_NAME,
+            retiredDir = baseDir / RETIRED_DIR_NAME,
+            manifestPath = manifestPath,
+            pendingManifestPath = baseDir / PENDING_MANIFEST_FILE_NAME,
+        )
     private val mutex = Mutex()
     private var loaded = false
 
     // Owns download execution — deliberately not the caller's CoroutineScope. A UI-scoped download (the layers
     // sheet's own rememberCoroutineScope, say) is cancelled the instant that UI goes away — closing the sheet,
-    // rotating the device — and TerrainRegionExtractor's own broad `catch (_: Exception)` also catches the
-    // CancellationException that produces, running store.deleteAll() on a download the user never actually asked
-    // to abandon. Owning the scope here means only this repository's own lifetime (the process) can cancel one.
+    // rotating the device — and a cancelled extractor discards everything it staged, throwing away a download the
+    // user never actually asked to abandon. Owning the scope here means only this repository's own lifetime (the
+    // process) can cancel one.
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private var downloadJob: Job? = null
 
@@ -103,30 +120,27 @@ class OfflineTerrainRepository(private val fileSystem: FileSystem, private val b
     }
 
     /**
-     * Replaces whatever region was downloaded before with a fresh one covering [bounds] up to [maxZoom].
+     * Replaces whatever region was downloaded before with a fresh one covering [bounds] up to [maxZoom], once — and
+     * only if — the fresh one is complete. Until then [region] keeps reporting the previous region.
      *
      * Runs on [ioDispatcher] — [TerrainRegionExtractor] does blocking range-request I/O per tile (see
      * `TerrainTileFetcher`'s own doc comment), and this flow's collector must never be left running on the caller's own
-     * dispatcher for that reason. The manifest is written only after the extractor reports
-     * [TerrainDownloadState.Complete], so a process death mid-download leaves tiles with no manifest — [loadIfNeeded]
-     * treats that combination as orphaned and clears it, rather than resurrecting a manifest-less region.
+     * dispatcher for that reason. Tiles go to a staging store; a process death mid-download leaves only that staging
+     * directory, which the next [loadIfNeeded] deletes.
      */
     fun download(bounds: GeoBounds, maxZoom: Int): Flow<TerrainDownloadState> = flow {
         mutex.withLock {
             loadIfNeeded()
-            store.deleteAll()
-            deleteManifest()
-            _region.value = null
+            // A leftover from an earlier attempt is never resumed from: its tiles may be for other bounds.
+            val staging = swap.freshStagingStore()
 
-            TerrainRegionExtractor(store).download(bounds, maxZoom).collect { state ->
+            newExtractor(staging).download(bounds, maxZoom).collect { state ->
                 val outcome =
                     when (state) {
                         is TerrainDownloadState.Complete -> persistCompletedDownload(bounds, maxZoom, state)
 
                         is TerrainDownloadState.Failed -> {
-                            // Nothing partial is kept: TerrainRegionExtractor already ran store.deleteAll()
-                            // itself on
-                            // both failure reasons (TILE_LIMIT_EXCEEDED never wrote a tile to begin with).
+                            // The extractor already cleared the staging store; the previous region is untouched.
                             Logger.withTag(LOG_TAG).w { "Offline terrain download failed: ${state.reason}" }
                             state
                         }
@@ -153,8 +167,8 @@ class OfflineTerrainRepository(private val fileSystem: FileSystem, private val b
             try {
                 download(bounds, maxZoom).collect { state -> _downloadState.value = state }
             } catch (e: IOException) {
-                // download() reports the extractor's and manifest's own failures as states; this is the
-                // pre-extraction disk work (clearing the previous region), which otherwise leaves the state stuck.
+                // download() reports the extractor's and the swap's own failures as states; this is the
+                // pre-extraction disk work (loading, clearing stale staging), which otherwise leaves the state stuck.
                 Logger.withTag(LOG_TAG).w(e) { "Offline terrain download failed before extraction" }
                 _downloadState.value = TerrainDownloadState.Failed(TerrainDownloadFailure.IO_ERROR)
             }
@@ -195,15 +209,16 @@ class OfflineTerrainRepository(private val fileSystem: FileSystem, private val b
 
     private fun loadIfNeeded(force: Boolean = false) {
         if (loaded && !force) return
+        swap.recoverInterrupted()
         cleanUpOrphanedTiles()
         _region.value = readManifest()
         loaded = true
     }
 
     /**
-     * A tile directory with no manifest can only be the result of a process death mid-[download] (the manifest is
-     * always the last thing written, on [TerrainDownloadState.Complete]) — there is no region to describe it, so its
-     * tiles are unreachable and just consuming disk. Cleared on the next load rather than left to accumulate.
+     * A tile directory with no manifest has no region to describe it (a download from before staging existed, or a
+     * manifest deleted by hand), so its tiles are unreachable and just consuming disk. Cleared on the next load rather
+     * than left to accumulate.
      */
     private fun cleanUpOrphanedTiles() {
         if (fileSystem.exists(manifestPath)) return
@@ -233,12 +248,9 @@ class OfflineTerrainRepository(private val fileSystem: FileSystem, private val b
     }
 
     /**
-     * Builds the [OfflineTerrainRegion] for a [TerrainDownloadState.Complete] and persists it via [writeManifest] — the
-     * one write in [download] with no error handling of its own, so a full disk or a permission failure here would
-     * otherwise propagate as an uncaught exception instead of surfacing through [downloadState] like every other
-     * failure mode. On write failure, the tiles [TerrainRegionExtractor] just fetched are discarded too: a manifest-
-     * less tile directory is exactly what [cleanUpOrphanedTiles] treats as orphaned, so leaving them would just be
-     * deferring the same cleanup to the next [loadIfNeeded] instead of reporting the failure now.
+     * Builds the [OfflineTerrainRegion] for a [TerrainDownloadState.Complete] and swaps it in. A full disk or a
+     * permission failure there is reported as [TerrainDownloadFailure.IO_ERROR] through [downloadState] like every
+     * other failure mode, after the swap has been rolled back to the previous region.
      */
     private fun persistCompletedDownload(
         bounds: GeoBounds,
@@ -257,21 +269,15 @@ class OfflineTerrainRepository(private val fileSystem: FileSystem, private val b
                 byteSize = state.byteSize,
             )
         return try {
-            writeManifest(downloaded)
+            swap.commit(json.encodeToString(downloaded))
             _region.value = downloaded
             state
         } catch (error: IOException) {
-            Logger.withTag(LOG_TAG).w(error) { "Failed to persist the offline-terrain manifest" }
-            store.deleteAll()
-            deleteManifest()
-            _region.value = null
+            Logger.withTag(LOG_TAG).w(error) { "Failed to swap in the downloaded offline-terrain region" }
+            swap.rollBack()
+            _region.value = readManifest()
             TerrainDownloadState.Failed(TerrainDownloadFailure.IO_ERROR)
         }
-    }
-
-    private fun writeManifest(region: OfflineTerrainRegion) {
-        manifestPath.parent?.let { fileSystem.createDirectories(it) }
-        fileSystem.write(manifestPath) { writeUtf8(json.encodeToString(region)) }
     }
 
     private fun deleteManifest() {
@@ -280,7 +286,10 @@ class OfflineTerrainRepository(private val fileSystem: FileSystem, private val b
 
     companion object {
         private const val TILES_DIR_NAME = "tiles"
+        private const val STAGING_DIR_NAME = "tiles.staging"
+        private const val RETIRED_DIR_NAME = "tiles.retired"
         private const val MANIFEST_FILE_NAME = "manifest.json"
+        private const val PENDING_MANIFEST_FILE_NAME = "manifest.json.pending"
         private const val LOG_TAG = "OfflineTerrainRepository"
 
         /**

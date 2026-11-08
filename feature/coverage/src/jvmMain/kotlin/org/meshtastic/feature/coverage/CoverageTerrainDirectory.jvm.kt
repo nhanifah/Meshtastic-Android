@@ -24,4 +24,7 @@ import okio.Path.Companion.toPath
 internal actual fun coverageTerrainDirectory(): Path =
     "${System.getProperty("user.home")}/.meshtastic/terrain/coverage".toPath()
 
+/** The desktop cache never moved. */
+internal actual fun legacyCoverageTerrainDirectory(): Path? = null
+
 internal actual fun coverageFileSystem(): FileSystem = FileSystem.SYSTEM

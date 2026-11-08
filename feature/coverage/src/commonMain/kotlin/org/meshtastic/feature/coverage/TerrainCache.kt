@@ -17,6 +17,11 @@
 package org.meshtastic.feature.coverage
 
 import io.ktor.client.HttpClient
+import io.ktor.client.HttpClientConfig
+import io.ktor.client.engine.HttpClientEngine
+import io.ktor.client.plugins.HttpRequestRetry
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.UserAgent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.currentCoroutineContext
@@ -150,6 +155,57 @@ internal object SharedTerrain {
      *
      * Building one per estimate cost seconds (the engine brings up its own selector threads) for a client that is
      * stateless once connected. Never closed: it is shared, and an estimate that closed it would break the next one.
+     * Configured by [terrainHttpClient], so one stalled request cannot hold a concurrency slot (and the estimate)
+     * forever.
      */
-    val http: HttpClient by lazy { HttpClient() }
+    val http: HttpClient by lazy { terrainHttpClient() }
 }
+
+/**
+ * The client [SharedTerrain.http] is: [HttpTimeout] so a stalled tile fails instead of hanging the estimate, jittered
+ * exponential [HttpRequestRetry] on transient failures (5xx, 429, dropped connections, timeouts) so one blip doesn't
+ * cost the estimate, and a [UserAgent] so Mapterhorn can tell this traffic apart. [engine] is a seam for tests; null
+ * picks the platform's engine.
+ */
+internal fun terrainHttpClient(
+    engine: HttpClientEngine? = null,
+    policy: TerrainHttpPolicy = TerrainHttpPolicy(),
+): HttpClient {
+    val configure: HttpClientConfig<*>.() -> Unit = {
+        install(HttpTimeout) {
+            connectTimeoutMillis = policy.connectTimeoutMs
+            socketTimeoutMillis = policy.socketTimeoutMs
+            requestTimeoutMillis = policy.requestTimeoutMs
+        }
+        install(HttpRequestRetry) {
+            retryIf(policy.maxRetries) { _, response ->
+                response.status.value.let { it == HTTP_TOO_MANY_REQUESTS || it in HTTP_SERVER_ERRORS }
+            }
+            retryOnException(policy.maxRetries, retryOnTimeout = true)
+            exponentialDelay(
+                baseDelayMs = policy.retryBaseDelayMs,
+                maxDelayMs = policy.retryBaseDelayMs * MAX_DELAY_MULTIPLE,
+                randomizationMs = policy.retryBaseDelayMs / 2,
+            )
+        }
+        install(UserAgent) { agent = TERRAIN_USER_AGENT }
+    }
+    return if (engine != null) HttpClient(engine, configure) else HttpClient(configure)
+}
+
+private const val TERRAIN_USER_AGENT = "Meshtastic (coverage terrain)"
+private const val HTTP_TOO_MANY_REQUESTS = 429
+private val HTTP_SERVER_ERRORS = 500..599
+private const val MAX_DELAY_MULTIPLE = 8
+
+/**
+ * Timeouts and retries for terrain tile requests. A tile is ~100 KB from a Cloudflare-cached endpoint, so a request
+ * that hasn't finished in [requestTimeoutMs] is stalled, not slow.
+ */
+internal data class TerrainHttpPolicy(
+    val connectTimeoutMs: Long = 10_000,
+    val socketTimeoutMs: Long = 15_000,
+    val requestTimeoutMs: Long = 30_000,
+    val maxRetries: Int = 2,
+    val retryBaseDelayMs: Long = 500,
+)
