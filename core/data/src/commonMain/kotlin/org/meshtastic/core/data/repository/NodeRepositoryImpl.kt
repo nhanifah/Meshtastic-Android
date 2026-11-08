@@ -42,6 +42,7 @@ import org.meshtastic.core.data.datasource.NodeInfoReadDataSource
 import org.meshtastic.core.data.datasource.NodeInfoWriteDataSource
 import org.meshtastic.core.database.entity.MetadataEntity
 import org.meshtastic.core.database.entity.MyNodeEntity
+import org.meshtastic.core.database.entity.NodeWithRelations
 import org.meshtastic.core.database.entity.toEntity
 import org.meshtastic.core.datastore.LocalStatsDataSource
 import org.meshtastic.core.di.CoroutineDispatchers
@@ -110,7 +111,7 @@ class NodeRepositoryImpl(
     override val nodeDBbyNum: StateFlow<Map<Int, Node>> =
         nodeInfoReadDataSource
             .nodeDBbyNumFlow()
-            .mapLatest { map -> map.mapValues { (_, it) -> it.toModel() } }
+            .mapLatest(NodeModelCache()::map)
             .flowOn(dispatchers.io)
             .conflate()
             .stateIn(processLifecycle.coroutineScope, SharingStarted.Eagerly, emptyMap())
@@ -288,4 +289,30 @@ class NodeRepositoryImpl(
         deviceId = deviceId,
         pioEnv = pioEnv,
     )
+}
+
+/**
+ * Maps `nodeDBbyNum` rows to [Node]s, reusing the previous emission's [Node] for every row that did not change.
+ *
+ * Room re-reads every node on any node write, so one upsert used to allocate a fresh [Node] (plus its default metric
+ * protos) for the whole mesh, and every downstream `distinctUntilChanged` and Compose comparison then fell through to a
+ * deep equality check. Reused instances compare by identity. The cache is replaced only after a mapping completes, so a
+ * `mapLatest` cancellation leaves the previous one intact.
+ */
+internal class NodeModelCache {
+    private var previous: Map<Int, Pair<NodeWithRelations, Node>> = emptyMap()
+
+    fun map(rows: Map<Int, NodeWithRelations>): Map<Int, Node> {
+        val cache = previous
+        val next = LinkedHashMap<Int, Pair<NodeWithRelations, Node>>(rows.size)
+        val result = LinkedHashMap<Int, Node>(rows.size)
+        for ((num, row) in rows) {
+            val cached = cache[num]
+            val node = if (cached != null && cached.first == row) cached.second else row.toModel()
+            next[num] = row to node
+            result[num] = node
+        }
+        previous = next
+        return result
+    }
 }

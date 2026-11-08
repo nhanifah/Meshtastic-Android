@@ -17,7 +17,12 @@
 package org.meshtastic.core.repository
 
 import androidx.paging.PagingData
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import org.meshtastic.core.model.ContactKey
 import org.meshtastic.core.model.ContactSettings
 import org.meshtastic.core.model.DataPacket
 import org.meshtastic.core.model.Message
@@ -57,6 +62,43 @@ interface PacketRepository {
 
     /** Returns the total number of messages in a conversation. */
     suspend fun getMessageCount(contact: String): Int
+
+    /**
+     * [getMessageCount] and [getUnreadCount] of every conversation, keyed by contact key, kept current. The default
+     * issues two counts per contact; implementations backed by a database group them in one query.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun getContactMessageCounts(): Flow<Map<String, ContactMessageCounts>> = getContacts().mapLatest { contacts ->
+        contacts.keys.associateWith { key ->
+            ContactMessageCounts(messageCount = getMessageCount(key), unreadCount = getUnreadCount(key))
+        }
+    }
+
+    /**
+     * Contact key of the most recently used direct conversation with [nodeId], or null when there is none. A
+     * conversation can be keyed the legacy way (bare node id) or with a channel prefix, so every spelling counts.
+     */
+    fun getDirectContactKey(nodeId: String): Flow<String?> = getContacts().map { contacts ->
+        contacts.entries.filter { ContactKey(it.key).addressString == nodeId }.maxByOrNull { it.value.time }?.key
+    }
+
+    /**
+     * Up to [limit] recent unfiltered text messages across every conversation, newest first, taking at most
+     * [perContactLimit] from any one conversation.
+     */
+    suspend fun getRecentMessages(
+        limit: Int,
+        perContactLimit: Int,
+        getNode: suspend (String?) -> Node,
+    ): List<Message> = getContacts()
+        .first()
+        .keys
+        .flatMap { key ->
+            getMessagesFrom(contact = key, limit = perContactLimit, includeFiltered = false, getNode = getNode)
+                .first()
+        }
+        .sortedByDescending { it.receivedTime }
+        .take(limit)
 
     /** Returns the count of unread messages in a conversation. */
     suspend fun getUnreadCount(contact: String): Int
@@ -140,6 +182,18 @@ interface PacketRepository {
         includeFiltered: Boolean = true,
         getNode: suspend (String?) -> Node,
     ): Flow<List<Message>>
+
+    /**
+     * What a conversation notification shows, newest first: the newest [unreadLimit] unread messages plus the newest
+     * [contextLimit] messages of any read state, unfiltered only. The default reads the whole conversation; database
+     * implementations read just those rows.
+     */
+    fun getNotificationMessages(
+        contact: String,
+        unreadLimit: Int,
+        contextLimit: Int,
+        getNode: suspend (String?) -> Node,
+    ): Flow<List<Message>> = getMessagesFrom(contact, includeFiltered = false, getNode = getNode)
 
     /** Returns a paged flow of messages for a conversation. */
     fun getMessagesFromPaged(contact: String, getNode: suspend (String?) -> Node): Flow<PagingData<Message>>
@@ -333,3 +387,6 @@ interface PacketRepository {
      */
     fun searchMessages(query: String, contactKey: String? = null, getNode: (String?) -> Node): Flow<List<Message>>
 }
+
+/** Message and unread counts of one conversation; see [PacketRepository.getContactMessageCounts]. */
+data class ContactMessageCounts(val messageCount: Int, val unreadCount: Int)

@@ -23,6 +23,7 @@ import androidx.room3.Query
 import androidx.room3.Transaction
 import kotlinx.coroutines.flow.Flow
 import org.meshtastic.core.database.DatabaseConstants.SQLITE_MAX_BIND_PARAMETERS
+import org.meshtastic.core.database.entity.LogSliceVersion
 import org.meshtastic.core.database.entity.MeshLog
 import org.meshtastic.core.database.entity.MeshLogRow
 
@@ -31,11 +32,25 @@ import org.meshtastic.core.database.entity.MeshLogRow
 interface MeshLogDao {
 
     companion object {
-        /** Shared SQL for querying logs by from_num and port_num, used by both Flow and snapshot variants. */
-        private const val LOGS_FROM_QUERY =
+        /** The `portNum` that [getLogsFrom] and [getLogsSnapshot] read as "every port". */
+        const val ANY_PORT = -1
+
+        /**
+         * Shared SQL for one node's logs on one port, used by both Flow and snapshot variants. "Any port" is a separate
+         * query: `(:portNum = -1 OR port_num = :portNum)` stops SQLite from using the composite index and sorts the
+         * node's whole history in a temp B-tree on every re-run.
+         */
+        private const val LOGS_FROM_PORT_QUERY =
             """
             SELECT * FROM log
-            WHERE from_num = :fromNum AND (:portNum = -1 OR port_num = :portNum)
+            WHERE from_num = :fromNum AND port_num = :portNum
+            ORDER BY received_date DESC LIMIT :maxItem
+            """
+
+        private const val LOGS_FROM_ANY_PORT_QUERY =
+            """
+            SELECT * FROM log
+            WHERE from_num = :fromNum
             ORDER BY received_date DESC LIMIT :maxItem
             """
     }
@@ -59,12 +74,77 @@ interface MeshLogDao {
     suspend fun getLogsInReceiveOrderAfter(afterReceivedDate: Long, afterRowId: Long, pageSize: Int): List<MeshLogRow>
 
     /**
-     * Retrieves [MeshLog]s matching 'from_num' (nodeNum) and 'port_num' (PortNum).
+     * Retrieves [MeshLog]s matching 'from_num' (nodeNum) and 'port_num' (PortNum), newest first.
      *
-     * @param portNum If -1, returns all logs regardless of port. If 0, returns logs with port 0.
+     * @param portNum If [ANY_PORT], returns all logs regardless of port. If 0, returns logs with port 0.
      */
-    @Query(LOGS_FROM_QUERY)
-    fun getLogsFrom(fromNum: Int, portNum: Int, maxItem: Int): Flow<List<MeshLog>>
+    fun getLogsFrom(fromNum: Int, portNum: Int, maxItem: Int): Flow<List<MeshLog>> = if (portNum == ANY_PORT) {
+        getLogsFromAnyPort(fromNum, maxItem)
+    } else {
+        getLogsFromPort(fromNum, portNum, maxItem)
+    }
+
+    @Query(LOGS_FROM_PORT_QUERY)
+    fun getLogsFromPort(fromNum: Int, portNum: Int, maxItem: Int): Flow<List<MeshLog>>
+
+    @Query(LOGS_FROM_ANY_PORT_QUERY)
+    fun getLogsFromAnyPort(fromNum: Int, maxItem: Int): Flow<List<MeshLog>>
+
+    /** [LogSliceVersion] of the rows [getLogsFrom] reads for the same arguments. */
+    fun observeLogsFromVersion(fromNum: Int, portNum: Int): Flow<LogSliceVersion> = if (portNum == ANY_PORT) {
+        observeLogsFromAnyPortVersion(fromNum)
+    } else {
+        observeLogsFromPortVersion(fromNum, portNum)
+    }
+
+    @Query(
+        """
+        SELECT COUNT(*) AS row_count, MAX(rowid) AS max_rowid, MAX(received_date) AS max_received_date FROM log
+        WHERE from_num = :fromNum AND port_num = :portNum
+        """,
+    )
+    fun observeLogsFromPortVersion(fromNum: Int, portNum: Int): Flow<LogSliceVersion>
+
+    @Query(
+        """
+        SELECT COUNT(*) AS row_count, MAX(rowid) AS max_rowid, MAX(received_date) AS max_received_date FROM log
+        WHERE from_num = :fromNum
+        """,
+    )
+    fun observeLogsFromAnyPortVersion(fromNum: Int): Flow<LogSliceVersion>
+
+    /** [LogSliceVersion] of the rows [getLogsOnPort] reads for the same arguments. */
+    @Query(
+        """
+        SELECT COUNT(*) AS row_count, MAX(rowid) AS max_rowid, MAX(received_date) AS max_received_date FROM log
+        WHERE port_num = :portNum AND from_num != :excludeFromNum
+        """,
+    )
+    fun observeLogsOnPortVersion(portNum: Int, excludeFromNum: Int): Flow<LogSliceVersion>
+
+    /** One-shot read of [getLogsOnPort]. */
+    @Query(
+        """
+        SELECT * FROM log
+        WHERE port_num = :portNum AND from_num != :excludeFromNum
+        ORDER BY received_date DESC LIMIT :maxItem
+        """,
+    )
+    suspend fun getLogsOnPortSnapshot(portNum: Int, excludeFromNum: Int, maxItem: Int): List<MeshLog>
+
+    /**
+     * The newest log carrying the local radio's `MyNodeInfo`. The radio's config burst logs it under the local node on
+     * port 0 as `MyInfo` (`MyNodeInfo` before 2.7), so this reads one row instead of decoding the node's whole port-0
+     * history to find it.
+     */
+    @Query(
+        """
+        SELECT * FROM log
+        WHERE from_num = 0 AND port_num = 0 AND type IN ('MyInfo', 'MyNodeInfo')
+        ORDER BY received_date DESC LIMIT 1
+        """,
+    )
+    fun getLatestMyNodeInfoLog(): Flow<MeshLog?>
 
     /** Retrieves [MeshLog]s on 'port_num' (PortNum) from any node except [excludeFromNum]. */
     @Query(
@@ -118,8 +198,17 @@ interface MeshLogDao {
      * needs to read-then-process-then-delete in two steps — the selection requires Kotlin parsing so it stays outside
      * the delete transaction, but the delete itself is atomic (see [deleteLogsByUuidAtomic]).
      */
-    @Query(LOGS_FROM_QUERY)
-    suspend fun getLogsSnapshot(fromNum: Int, portNum: Int, maxItem: Int): List<MeshLog>
+    suspend fun getLogsSnapshot(fromNum: Int, portNum: Int, maxItem: Int): List<MeshLog> = if (portNum == ANY_PORT) {
+        getLogsSnapshotFromAnyPort(fromNum, maxItem)
+    } else {
+        getLogsSnapshotFromPort(fromNum, portNum, maxItem)
+    }
+
+    @Query(LOGS_FROM_PORT_QUERY)
+    suspend fun getLogsSnapshotFromPort(fromNum: Int, portNum: Int, maxItem: Int): List<MeshLog>
+
+    @Query(LOGS_FROM_ANY_PORT_QUERY)
+    suspend fun getLogsSnapshotFromAnyPort(fromNum: Int, maxItem: Int): List<MeshLog>
 
     /**
      * Returns one deterministic keyset page for bounded snapshot processing. [beforeReceivedDate] and [beforeUuid]

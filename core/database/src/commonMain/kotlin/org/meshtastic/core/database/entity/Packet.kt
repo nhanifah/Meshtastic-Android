@@ -123,6 +123,8 @@ private fun ReactionEntity.belongsTo(packet: Packet): Boolean {
         Index(value = ["received_time"]),
         Index(value = ["filtered"]),
         Index(value = ["read"]),
+        Index(value = ["status", "received_time"]),
+        Index(value = ["sfpp_prefix"]),
     ],
 )
 data class Packet(
@@ -145,7 +147,46 @@ data class Packet(
     @ColumnInfo(name = "message_text", defaultValue = "") val messageText: String = "",
     @ColumnInfo(name = "translated_text") val translatedText: String? = null,
     @ColumnInfo(name = "show_translated", defaultValue = "0") val showTranslated: Boolean = false,
+) {
+    /**
+     * Column mirror of [DataPacket.status], so the send queue can be read with `WHERE status = ?` instead of decoding
+     * every packet's JSON. It is always derived from [data] when Room writes the row, so a `copy(data = …)` can never
+     * leave it stale; the value Room reads back is accepted and ignored. Backfilled by
+     * [org.meshtastic.core.database.MeshtasticDatabase.MIGRATION_67_68].
+     */
+    @ColumnInfo(name = "status", defaultValue = "0")
+    var status: MessageStatus = MessageStatus.UNKNOWN
+        get() = data.status ?: MessageStatus.UNKNOWN
+        set(value) {
+            field = value
+        }
+
+    /** Indexed lookup key for [sfpp_hash]; derived on every write like [status]. See [sfppPrefixOf]. */
+    @ColumnInfo(name = "sfpp_prefix")
+    var sfppPrefix: ByteString? = null
+        get() = sfppPrefixOf(sfpp_hash)
+        set(value) {
+            field = value
+        }
+}
+
+/** Message and unread counts of one conversation, as [org.meshtastic.core.database.dao.PacketDao] groups them. */
+data class ContactMessageCountRow(
+    @ColumnInfo(name = "contact_key") val contactKey: String,
+    @ColumnInfo(name = "message_count") val messageCount: Int,
+    @ColumnInfo(name = "unread_count") val unreadCount: Int,
 )
+
+/** Bytes of an SF++ hash that a status-by-hash event is matched on. */
+const val SFPP_PREFIX_BYTES = 8
+
+/**
+ * The first [SFPP_PREFIX_BYTES] of [hash], as SQL's `substr(hash, 1, 8)` returns them, so a lookup can compare an
+ * indexed column instead of computing `substr` for every row.
+ */
+fun sfppPrefixOf(hash: ByteString?): ByteString? = hash?.let {
+    if (it.size <= SFPP_PREFIX_BYTES) it else it.substring(0, SFPP_PREFIX_BYTES)
+}
 
 @Suppress("ConstructorParameterNaming")
 @Entity(tableName = "contact_settings")
@@ -175,7 +216,7 @@ data class ContactSettings(
 @Entity(
     tableName = "reactions",
     primaryKeys = ["myNodeNum", "reply_id", "user_id", "emoji"],
-    indices = [Index(value = ["reply_id"]), Index(value = ["packet_id"])],
+    indices = [Index(value = ["reply_id"]), Index(value = ["packet_id"]), Index(value = ["sfpp_prefix"])],
 )
 data class ReactionEntity(
     @ColumnInfo(name = "myNodeNum", defaultValue = "0") val myNodeNum: Int = 0,
@@ -201,7 +242,15 @@ data class ReactionEntity(
     /** Rows written before schema 67 read as not via MQTT, with a null transport. */
     @ColumnInfo(name = "via_mqtt", defaultValue = "0") val viaMqtt: Boolean = false,
     @ColumnInfo(name = "transport_mechanism") val transportMechanism: Int? = null,
-)
+) {
+    /** Indexed lookup key for [sfpp_hash], derived on every write. See [sfppPrefixOf]. */
+    @ColumnInfo(name = "sfpp_prefix")
+    var sfppPrefix: ByteString? = null
+        get() = sfppPrefixOf(sfpp_hash)
+        set(value) {
+            field = value
+        }
+}
 
 suspend fun ReactionEntity.toReaction(getNode: suspend (userId: String?) -> Node?): Reaction {
     val user = getNode(userId)?.user ?: org.meshtastic.proto.User.Builder().also { wb -> wb.id = userId }.build()

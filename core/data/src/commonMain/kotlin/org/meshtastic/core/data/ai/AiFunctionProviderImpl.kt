@@ -348,21 +348,12 @@ class AiFunctionProviderImpl(
                             )
                             .first()
                     } else {
-                        // Fetch recent messages across all contacts
-                        val contacts = packetRepository.getContacts().first()
-                        contacts.keys
-                            .flatMap { key ->
-                                packetRepository
-                                    .getMessagesFrom(
-                                        contact = key,
-                                        limit = MESSAGES_PER_CONTACT,
-                                        includeFiltered = false,
-                                        getNode = { userId -> nodeRepository.getNode(userId ?: "") },
-                                    )
-                                    .first()
-                            }
-                            .sortedByDescending { it.receivedTime }
-                            .take(effectiveLimit)
+                        // Recent messages across all contacts, in one paged read rather than a query per contact
+                        packetRepository.getRecentMessages(
+                            limit = effectiveLimit,
+                            perContactLimit = MESSAGES_PER_CONTACT,
+                            getNode = { userId -> nodeRepository.getNode(userId ?: "") },
+                        )
                     }
 
                 val channelSet = radioConfigRepository.channelSetFlow.first()
@@ -389,6 +380,7 @@ class AiFunctionProviderImpl(
     override suspend fun getUnreadSummary(): GetUnreadSummaryResult = withTimeout(OPERATION_TIMEOUT) {
         try {
             val contacts = packetRepository.getContacts().first()
+            val counts = packetRepository.getContactMessageCounts().first()
             val settings = packetRepository.getContactSettings().first()
             val channelSet = radioConfigRepository.channelSetFlow.first()
             val nodeMap = nodeRepository.nodeDBbyNum.first()
@@ -396,7 +388,7 @@ class AiFunctionProviderImpl(
             val nonMutedContacts = contacts.filter { (key, _) -> settings[key]?.isMuted != true }
 
             val contactUnreads = nonMutedContacts.mapNotNull { (contactKey, lastPacket) ->
-                val unreadCount = packetRepository.getUnreadCount(contactKey)
+                val unreadCount = counts[contactKey]?.unreadCount ?: 0
                 if (unreadCount <= 0) return@mapNotNull null
 
                 val isBroadcast = lastPacket.to == NodeAddress.ID_BROADCAST

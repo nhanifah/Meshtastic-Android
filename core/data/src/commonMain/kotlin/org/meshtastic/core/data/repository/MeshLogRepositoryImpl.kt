@@ -51,6 +51,7 @@ import org.meshtastic.proto.MeshPacket
 import org.meshtastic.proto.MyNodeInfo
 import org.meshtastic.proto.PortNum
 import org.meshtastic.proto.Telemetry
+import org.meshtastic.core.database.entity.MeshLog as LogEntity
 
 /**
  * Repository implementation for managing and retrieving logs from the local database.
@@ -95,13 +96,25 @@ open class MeshLogRepositoryImpl(
     override fun getAllLogsUnbounded(): Flow<List<MeshLog>> = getAllLogs(Int.MAX_VALUE)
 
     /** Retrieves all [MeshLog]s associated with a specific [nodeNum] and [portNum]. */
-    override fun getLogsFrom(nodeNum: Int, portNum: Int): Flow<List<MeshLog>> = dbManager
-        .observeCurrentDb("MeshLogRepository.getLogsFrom") {
-            it.meshLogDao().getLogsFrom(nodeNum, portNum, DEFAULT_MAX_LOGS)
+    override fun getLogsFrom(nodeNum: Int, portNum: Int): Flow<List<MeshLog>> =
+        observeLogSlice("MeshLogRepository.getLogsFrom", nodeNum, portNum)
+            .map { list -> list.map { it.asExternalModel() } }
+            .distinctUntilChanged()
+            .flowOn(dispatchers.io)
+            .conflate()
+
+    /**
+     * One node's logs on [portNum], reloaded only when that slice of `log` changes. `log` takes a row for nearly every
+     * packet from any node, and each one re-ran a 5000-row query and decoded every `from_radio` blob in it for each
+     * open Flow. The [LogSliceVersion] query that re-runs instead reads index entries only.
+     */
+    private fun observeLogSlice(name: String, nodeNum: Int, portNum: Int): Flow<List<LogEntity>> =
+        dbManager.observeCurrentDb(name) { db ->
+            val dao = db.meshLogDao()
+            dao.observeLogsFromVersion(nodeNum, portNum).distinctUntilChanged().mapLatest {
+                dao.getLogsSnapshot(nodeNum, portNum, DEFAULT_MAX_LOGS)
+            }
         }
-        .map { list -> list.map { it.asExternalModel() } }
-        .distinctUntilChanged()
-        .flowOn(dispatchers.io)
 
     /** Retrieves all [MeshLog]s containing [MeshPacket]s for a specific [nodeNum]. */
     override fun getMeshPacketsFrom(nodeNum: Int, portNum: Int): Flow<List<MeshPacket>> =
@@ -110,40 +123,44 @@ open class MeshLogRepositoryImpl(
     /** Retrieves telemetry history for a specific node, automatically handling local node redirection. */
     override fun getTelemetryFrom(nodeNum: Int): Flow<List<Telemetry>> = effectiveLogId(nodeNum)
         .flatMapLatest { logId ->
-            dbManager
-                .observeCurrentDb("MeshLogRepository.getTelemetryFrom") {
-                    it.meshLogDao().getLogsFrom(logId, PortNum.TELEMETRY_APP.value, DEFAULT_MAX_LOGS)
+            observeLogSlice(
+                "MeshLogRepository.getTelemetryFrom",
+                logId,
+                PortNum.TELEMETRY_APP.value,
+            )
+                .mapLatest { list ->
+                    list.map { it.asExternalModel() }.mapNotNull(::parseTelemetryLog)
                 }
-                .distinctUntilChanged()
-                .mapLatest { list -> list.map { it.asExternalModel() }.mapNotNull(::parseTelemetryLog) }
         }
         .flowOn(dispatchers.io)
+        .conflate()
 
     /**
      * Retrieves all outgoing request logs for a specific [targetNodeNum] and [portNum].
      *
      * A request log is defined as an outgoing packet (`fromNum = 0`) where `want_response` is true.
      */
-    override fun getRequestLogs(targetNodeNum: Int, portNum: PortNum): Flow<List<MeshLog>> = dbManager
-        .observeCurrentDb("MeshLogRepository.getRequestLogs") {
-            it.meshLogDao().getLogsFrom(MeshLog.NODE_NUM_LOCAL, portNum.value, DEFAULT_MAX_LOGS)
-        }
-        .map { list ->
-            list
-                .map { it.asExternalModel() }
-                .filter { log ->
-                    val packet = log.fromRadio.packet ?: return@filter false
-                    log.fromNum == MeshLog.NODE_NUM_LOCAL &&
-                        packet.to == targetNodeNum &&
-                        packet.decoded?.want_response == true
-                }
-        }
-        .distinctUntilChanged()
-        .conflate()
+    override fun getRequestLogs(targetNodeNum: Int, portNum: PortNum): Flow<List<MeshLog>> =
+        observeLogSlice("MeshLogRepository.getRequestLogs", MeshLog.NODE_NUM_LOCAL, portNum.value)
+            .map { list ->
+                list
+                    .map { it.asExternalModel() }
+                    .filter { log ->
+                        val packet = log.fromRadio.packet ?: return@filter false
+                        log.fromNum == MeshLog.NODE_NUM_LOCAL &&
+                            packet.to == targetNodeNum &&
+                            packet.decoded?.want_response == true
+                    }
+            }
+            .distinctUntilChanged()
+            .conflate()
 
     override fun getInboundRequestLogs(portNum: PortNum): Flow<List<MeshLog>> = dbManager
-        .observeCurrentDb("MeshLogRepository.getInboundRequestLogs") {
-            it.meshLogDao().getLogsOnPort(portNum.value, MeshLog.NODE_NUM_LOCAL, DEFAULT_MAX_LOGS)
+        .observeCurrentDb("MeshLogRepository.getInboundRequestLogs") { db ->
+            val dao = db.meshLogDao()
+            dao.observeLogsOnPortVersion(portNum.value, MeshLog.NODE_NUM_LOCAL).distinctUntilChanged().mapLatest {
+                dao.getLogsOnPortSnapshot(portNum.value, MeshLog.NODE_NUM_LOCAL, DEFAULT_MAX_LOGS)
+            }
         }
         .map { list ->
             list.map { it.asExternalModel() }.filter { it.fromRadio.packet?.decoded?.want_response == true }
@@ -175,10 +192,9 @@ open class MeshLogRepositoryImpl(
 
     /** Returns the cached [MyNodeInfo] from the system logs. */
     override fun getMyNodeInfo(): Flow<MyNodeInfo?> = dbManager
-        .observeCurrentDb("MeshLogRepository.getMyNodeInfo") { db ->
-            db.meshLogDao().getLogsFrom(MeshLog.NODE_NUM_LOCAL, 0, DEFAULT_MAX_LOGS)
-        }
-        .mapLatest { list -> list.map { it.asExternalModel() }.firstOrNull { it.myNodeInfo != null }?.myNodeInfo }
+        .observeCurrentDb("MeshLogRepository.getMyNodeInfo") { db -> db.meshLogDao().getLatestMyNodeInfoLog() }
+        .map { log -> log?.fromRadio?.my_info }
+        .distinctUntilChanged()
         .flowOn(dispatchers.io)
 
     // Writes go through withDb so they register with the cross-transport merge drain barrier (see DatabaseProvider).

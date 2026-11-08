@@ -405,6 +405,7 @@ class AiFunctionProviderImplTest {
     @Test
     fun getUnreadSummary_returns_empty_when_no_unread() = runTest {
         every { packetRepository.getContacts() } returns flowOf(emptyMap())
+        every { packetRepository.getContactMessageCounts() } returns flowOf(emptyMap())
         every { packetRepository.getContactSettings() } returns flowOf(emptyMap())
         every { radioConfigRepository.channelSetFlow } returns flowOf(org.meshtastic.proto.ChannelSet.Builder().build())
         every { nodeRepository.nodeDBbyNum } returns MutableStateFlow(emptyMap())
