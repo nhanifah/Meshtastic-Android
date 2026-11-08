@@ -27,6 +27,7 @@ import androidx.room3.migration.Migration
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.execSQL
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import org.meshtastic.core.common.util.Exceptions
 import org.meshtastic.core.common.util.ioDispatcher
 import org.meshtastic.core.database.dao.BootloaderOtaQuirksDao
 import org.meshtastic.core.database.dao.ChannelSetDao
@@ -268,7 +269,18 @@ abstract class MeshtasticDatabase : RoomDatabase() {
             }
 
         /**
+         * Schema versions older than the first exported schema (3). No migration can start from them, so they are the
+         * only versions Room may still drop and recreate. Every other missing path, including a downgrade from a newer
+         * build, fails the open with an [IllegalStateException] and leaves the file untouched.
+         */
+        private val PRE_EXPORT_SCHEMA_VERSIONS = intArrayOf(1, 2)
+
+        /**
          * Configures a [RoomDatabase.Builder] with standard settings for this project.
+         *
+         * Destructive fallback is limited to [PRE_EXPORT_SCHEMA_VERSIONS]. A blanket fallback silently wiped messages,
+         * nodes and logs for anyone who downgraded (beta to stable through F-Droid or Obtainium), and for any build that
+         * shipped a schema bump without its migration.
          *
          * All platforms force [setSingleConnectionPool]. Without it, Room defaults to a 4-reader pool for named
          * databases, and under coroutine cancellation churn (e.g. DB switches via `flatMapLatest`) the reader-pool
@@ -283,7 +295,8 @@ abstract class MeshtasticDatabase : RoomDatabase() {
          */
         @OptIn(ExperimentalCoroutinesApi::class)
         fun <T : RoomDatabase> RoomDatabase.Builder<T>.configureCommon(): RoomDatabase.Builder<T> =
-            this.fallbackToDestructiveMigration(dropAllTables = false)
+            this.fallbackToDestructiveMigrationFrom(dropAllTables = false, *PRE_EXPORT_SCHEMA_VERSIONS)
+                .addCallback(DestructiveMigrationReporter)
                 .addMigrations(MIGRATION_52_53, MIGRATION_63_64)
                 .setSingleConnectionPool()
                 .setConnectionPoolTimeout(ROOM_POOL_ACQUIRE_TIMEOUT)
@@ -313,3 +326,14 @@ object AutoMigration34to35 : AutoMigrationSpec
 /** Device links moved from the bundled `urls.json` to the resolved API; `original_url` is no longer stored. */
 @DeleteColumn(tableName = "device_link", columnName = "original_url")
 object AutoMigration42to43 : AutoMigrationSpec
+
+/** Reports the destructive migration Room still performs for [PRE_EXPORT_SCHEMA_VERSIONS], so it never goes unseen. */
+private object DestructiveMigrationReporter : RoomDatabase.Callback() {
+    override suspend fun onDestructiveMigration(connection: SQLiteConnection) {
+        Exceptions.report(
+            IllegalStateException("Room recreated the database from a pre-export schema"),
+            "database-destructive-migration",
+            "Dropped and recreated a database whose schema predates every migration",
+        )
+    }
+}

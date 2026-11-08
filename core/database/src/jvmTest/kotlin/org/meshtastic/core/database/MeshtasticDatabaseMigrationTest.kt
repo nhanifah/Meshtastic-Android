@@ -31,8 +31,8 @@ import kotlin.test.assertTrue
 /**
  * Creates the earliest exported schema (v3) and walks every auto-migration up to the current version, validating the
  * resulting schema against the exported JSON at each step. This is the guard that a broken migration would trip
- * *before* users hit [MeshtasticDatabase]'s `fallbackToDestructiveMigration(dropAllTables = false)`, which would
- * otherwise silently wipe their data.
+ * *before* users hit it: a missing path now fails the open (see [MigrationFallbackJvmTest]) instead of wiping data, so
+ * a gap here would lock users out of their database until a fixed build ships.
  *
  * Runs on the JVM target — so it is part of `:core:database:allTests` and executes in PR CI. The JVM
  * [MigrationTestHelper] reads the exported schemas straight from the module's `schemas/` directory, so no APK/asset
