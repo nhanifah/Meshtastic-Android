@@ -103,6 +103,17 @@ data class MeshLog(
     }
 }
 
+/**
+ * A cheap fingerprint of one slice of `log`: how many rows it holds, its newest rowid and its newest receive time. A
+ * Flow over it re-runs on every write to `log` like any other, but reads only index entries, so a repository can reload
+ * and decode the slice's rows only when this changes instead of on every packet any node sends.
+ */
+data class LogSliceVersion(
+    @ColumnInfo(name = "row_count") val rowCount: Long,
+    @ColumnInfo(name = "max_rowid") val maxRowId: Long?,
+    @ColumnInfo(name = "max_received_date") val maxReceivedDate: Long?,
+)
+
 /** A [MeshLog] with its rowid, the cursor that continues a receive-order page read. */
 data class MeshLogRow(@ColumnInfo(name = "log_rowid") val rowId: Long, @Embedded val log: MeshLog)
 

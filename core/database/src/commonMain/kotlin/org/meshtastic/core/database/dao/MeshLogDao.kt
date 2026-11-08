@@ -23,6 +23,7 @@ import androidx.room3.Query
 import androidx.room3.Transaction
 import kotlinx.coroutines.flow.Flow
 import org.meshtastic.core.database.DatabaseConstants.SQLITE_MAX_BIND_PARAMETERS
+import org.meshtastic.core.database.entity.LogSliceVersion
 import org.meshtastic.core.database.entity.MeshLog
 import org.meshtastic.core.database.entity.MeshLogRow
 
@@ -88,6 +89,62 @@ interface MeshLogDao {
 
     @Query(LOGS_FROM_ANY_PORT_QUERY)
     fun getLogsFromAnyPort(fromNum: Int, maxItem: Int): Flow<List<MeshLog>>
+
+    /** [LogSliceVersion] of the rows [getLogsFrom] reads for the same arguments. */
+    fun observeLogsFromVersion(fromNum: Int, portNum: Int): Flow<LogSliceVersion> = if (portNum == ANY_PORT) {
+        observeLogsFromAnyPortVersion(fromNum)
+    } else {
+        observeLogsFromPortVersion(fromNum, portNum)
+    }
+
+    @Query(
+        """
+        SELECT COUNT(*) AS row_count, MAX(rowid) AS max_rowid, MAX(received_date) AS max_received_date FROM log
+        WHERE from_num = :fromNum AND port_num = :portNum
+        """,
+    )
+    fun observeLogsFromPortVersion(fromNum: Int, portNum: Int): Flow<LogSliceVersion>
+
+    @Query(
+        """
+        SELECT COUNT(*) AS row_count, MAX(rowid) AS max_rowid, MAX(received_date) AS max_received_date FROM log
+        WHERE from_num = :fromNum
+        """,
+    )
+    fun observeLogsFromAnyPortVersion(fromNum: Int): Flow<LogSliceVersion>
+
+    /** [LogSliceVersion] of the rows [getLogsOnPort] reads for the same arguments. */
+    @Query(
+        """
+        SELECT COUNT(*) AS row_count, MAX(rowid) AS max_rowid, MAX(received_date) AS max_received_date FROM log
+        WHERE port_num = :portNum AND from_num != :excludeFromNum
+        """,
+    )
+    fun observeLogsOnPortVersion(portNum: Int, excludeFromNum: Int): Flow<LogSliceVersion>
+
+    /** One-shot read of [getLogsOnPort]. */
+    @Query(
+        """
+        SELECT * FROM log
+        WHERE port_num = :portNum AND from_num != :excludeFromNum
+        ORDER BY received_date DESC LIMIT :maxItem
+        """,
+    )
+    suspend fun getLogsOnPortSnapshot(portNum: Int, excludeFromNum: Int, maxItem: Int): List<MeshLog>
+
+    /**
+     * The newest log carrying the local radio's `MyNodeInfo`. The radio's config burst logs it under the local node on
+     * port 0 as `MyInfo` (`MyNodeInfo` before 2.7), so this reads one row instead of decoding the node's whole port-0
+     * history to find it.
+     */
+    @Query(
+        """
+        SELECT * FROM log
+        WHERE from_num = 0 AND port_num = 0 AND type IN ('MyInfo', 'MyNodeInfo')
+        ORDER BY received_date DESC LIMIT 1
+        """,
+    )
+    fun getLatestMyNodeInfoLog(): Flow<MeshLog?>
 
     /** Retrieves [MeshLog]s on 'port_num' (PortNum) from any node except [excludeFromNum]. */
     @Query(
