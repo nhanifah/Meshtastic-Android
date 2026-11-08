@@ -360,7 +360,7 @@ fun ContactsScreen(
     }
 
     // Get contact settings for the dialog
-    val contactSettings by viewModel.getContactSettings().collectAsStateWithLifecycle(initialValue = emptyMap())
+    val contactSettings by viewModel.contactSettings.collectAsStateWithLifecycle()
 
     if (showMuteDialog) {
         MuteNotificationsDialog(

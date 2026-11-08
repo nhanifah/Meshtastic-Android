@@ -25,12 +25,17 @@ import dev.mokkery.mock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import okio.ByteString.Companion.encodeUtf8
 import org.meshtastic.core.model.ConnectionState
+import org.meshtastic.core.model.ContactSettings
 import org.meshtastic.core.model.DataPacket
 import org.meshtastic.core.model.MyNodeInfo
 import org.meshtastic.core.model.Node
@@ -146,6 +151,35 @@ class ContactsViewModelTest {
     }
 
     @Test
+    fun `contact settings are queried once however often the screen reads them`() = runTest(testDispatcher) {
+        var subscriptions = 0
+        val settings = MutableStateFlow(mapOf("0^all" to ContactSettings(contactKey = "0^all", isMuted = true)))
+        every { packetRepository.getContactSettings() } returns
+            flow {
+                subscriptions++
+                emitAll(settings)
+            }
+        every { packetRepository.getContacts() } returns MutableStateFlow(emptyMap())
+        viewModel =
+            ContactsViewModel(
+                SavedStateHandle(),
+                nodeRepository,
+                packetRepository,
+                SnackbarManager(),
+                radioConfigRepository,
+                connectionStateProvider,
+            )
+
+        backgroundScope.launch { viewModel.contactList.collect {} }
+        // ContactsScreen reads the settings on every recomposition; three of them here.
+        repeat(SCREEN_READS) {
+            backgroundScope.launch { viewModel.contactSettings.collect {} }
+        }
+        assertEquals(1, subscriptions, "settings table subscribed $subscriptions times")
+        assertEquals(true, viewModel.contactSettings.first { it.isNotEmpty() }["0^all"]?.isMuted)
+    }
+
+    @Test
     fun `contact name follows a display name change`() = runTest(testDispatcher) {
         val peer =
             Node(
@@ -203,5 +237,9 @@ class ContactsViewModelTest {
             while (renamed.single { it.contactKey == "0!00000002" }.longName != "Nickname") renamed = awaitItem()
             cancelAndIgnoreRemainingEvents()
         }
+    }
+
+    private companion object {
+        const val SCREEN_READS = 3
     }
 }
