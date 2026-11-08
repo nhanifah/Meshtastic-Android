@@ -28,6 +28,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -606,5 +607,26 @@ class MetricsViewModelTest {
 
             cancelAndIgnoreRemainingEvents()
         }
+    }
+
+    /**
+     * UI-08: the metrics and environment states each called the use case, so its seven-way combine of DB flows ran
+     * twice for one screen.
+     */
+    @Test
+    fun `metrics and environment states share one node-details subscription`() = runTest(testDispatcher) {
+        var subscriptions = 0
+        every { getNodeDetailsUseCase(1234) } returns
+            MutableStateFlow(NodeDetailUiState()).onStart { subscriptions++ }
+
+        val vm = createViewModel()
+        vm.state.test {
+            vm.filteredEnvironmentMetrics.test {
+                runCurrent()
+                cancelAndIgnoreRemainingEvents()
+            }
+            cancelAndIgnoreRemainingEvents()
+        }
+        assertEquals(1, subscriptions)
     }
 }
