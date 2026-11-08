@@ -87,7 +87,7 @@ class MQTTRepositoryImpl(
         buildConfigProvider: org.meshtastic.core.common.BuildConfigProvider,
         dispatchers: CoroutineDispatchers,
         mqttClientFactory: (MqttClientSetup) -> MqttClientSession,
-        reconnectBackoff: ReconnectBackoff = defaultReconnectBackoff(),
+        reconnectBackoff: ReconnectBackoff = DEFAULT_RECONNECT_BACKOFF,
     ) : this(
         radioConfigRepository = radioConfigRepository,
         nodeRepository = nodeRepository,
@@ -106,7 +106,7 @@ class MQTTRepositoryImpl(
     }
 
     private var mqttClientFactory: (MqttClientSetup) -> MqttClientSession = ::defaultMqttClientFactory
-    private var reconnectBackoff: ReconnectBackoff = defaultReconnectBackoff()
+    private var reconnectBackoff: ReconnectBackoff = DEFAULT_RECONNECT_BACKOFF
     private val scope = CoroutineScope(dispatchers.default + SupervisorJob())
     private val activeSession = MutableStateFlow<ActiveMqttSession?>(null)
 
@@ -729,8 +729,9 @@ internal fun isUndeliverableDownlink(payload: ByteArray, myId: String?): Boolean
  * Retry schedule for the initial broker connect: 1 s doubling to 30 s, with full jitter because the default broker is
  * shared by every Meshtastic client and a broker restart would otherwise bring them all back in lockstep.
  */
-internal fun defaultReconnectBackoff(): ReconnectBackoff = ReconnectBackoff(
-    initial = 1.seconds,
-    max = 30.seconds,
-    jitter = ReconnectBackoff.Jitter.Full,
-)
+private val DEFAULT_RECONNECT_BACKOFF =
+    ReconnectBackoff(
+        initial = 1.seconds,
+        max = 30.seconds,
+        jitter = ReconnectBackoff.Jitter.Full,
+    )

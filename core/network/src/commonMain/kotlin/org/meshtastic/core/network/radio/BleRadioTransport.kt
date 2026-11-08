@@ -366,7 +366,8 @@ class BleRadioTransport(
 
         if (state !is BleConnectionState.Connected) {
             // Keep the platform cause so the attempt can be classified (a SecurityException is permanent).
-            val cause = ((state as? BleConnectionState.Disconnected)?.reason as? DisconnectReason.ConnectionFailed)?.cause
+            val cause =
+                ((state as? BleConnectionState.Disconnected)?.reason as? DisconnectReason.ConnectionFailed)?.cause
             throw RadioNotConnectedException("Failed to connect to device at address ${address.anonymize()}", cause)
         }
 
@@ -981,23 +982,22 @@ class BleRadioTransport(
     }
 
     private fun Throwable.toDisconnectReason(): Pair<Boolean, String> {
-        if (isBlePermissionFailure()) {
-            return true to "Bluetooth permission denied; grant it and reconnect"
+        if (isBlePermissionFailure()) return true to "Bluetooth permission denied; grant it and reconnect"
+        val bleInfo = classifyBleException()
+        return if (bleInfo != null) {
+            bleInfo.isPermanent to bleInfo.message
+        } else {
+            val msg =
+                when (this) {
+                    is RadioNotConnectedException -> this.message ?: "Device not found"
+
+                    is NoSuchElementException,
+                    is IllegalArgumentException,
+                    -> "Required characteristic missing"
+
+                    else -> this.message ?: this::class.simpleName ?: "Unknown"
+                }
+            false to msg
         }
-        classifyBleException()?.let {
-            return it.isPermanent to it.message
-        }
-
-        val msg =
-            when (this) {
-                is RadioNotConnectedException -> this.message ?: "Device not found"
-
-                is NoSuchElementException,
-                is IllegalArgumentException,
-                -> "Required characteristic missing"
-
-                else -> this.message ?: this::class.simpleName ?: "Unknown"
-            }
-        return false to msg
     }
 }

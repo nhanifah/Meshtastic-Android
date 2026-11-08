@@ -308,18 +308,17 @@ class BleReconnectPolicyTest {
         val policy =
             BleReconnectPolicy(maxFailures = 100, settleDelay = 1.milliseconds, backoffStrategy = { 1.milliseconds })
 
-        val job =
-            backgroundScope.launch {
-                policy.execute(
-                    attempt = {
-                        attemptCount++
-                        // Always succeed stably — loop should run until cancelled
-                        BleReconnectPolicy.Outcome.Disconnected(wasStable = true, wasIntentional = false)
-                    },
-                    onTransientDisconnect = {},
-                    onPermanentDisconnect = {},
-                )
-            }
+        val job = backgroundScope.launch {
+            policy.execute(
+                attempt = {
+                    attemptCount++
+                    // Always succeed stably — loop should run until cancelled
+                    BleReconnectPolicy.Outcome.Disconnected(wasStable = true, wasIntentional = false)
+                },
+                onTransientDisconnect = {},
+                onPermanentDisconnect = {},
+            )
+        }
 
         // Let a few iterations run, then cancel
         advanceTimeBy(50)

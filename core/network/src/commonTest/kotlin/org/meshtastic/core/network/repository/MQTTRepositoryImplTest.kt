@@ -445,7 +445,8 @@ class MQTTRepositoryImplTest {
         }
         val connectTimes = mutableListOf<Long>()
         client.onConnectCall = { connectTimes += testScheduler.currentTime }
-        val backoff = ReconnectBackoff(1.seconds, 30.seconds, ReconnectBackoff.Jitter.Full, random = Random(JITTER_SEED))
+        val backoff =
+            ReconnectBackoff(1.seconds, 30.seconds, ReconnectBackoff.Jitter.Full, random = Random(JITTER_SEED))
         val ceilings = ReconnectBackoff(1.seconds, 30.seconds, ReconnectBackoff.Jitter.None)
         val harness = createHarness(client = client, reconnectBackoff = backoff)
 
@@ -459,7 +460,8 @@ class MQTTRepositoryImplTest {
             val ceiling = ceilings.ceiling(index + 1).inWholeMilliseconds
             assertTrue(gap in 0..ceiling, "retry ${index + 1} waited ${gap}ms, outside [0, $ceiling]")
         }
-        val atCeiling = gaps.withIndex().count { (index, gap) -> gap == ceilings.ceiling(index + 1).inWholeMilliseconds }
+        val atCeiling =
+            gaps.withIndex().count { (index, gap) -> gap == ceilings.ceiling(index + 1).inWholeMilliseconds }
         assertTrue(atCeiling < gaps.size / 2, "retries must be spread below the ceiling, got $gaps")
 
         collector.cancelAndJoin()
@@ -1038,8 +1040,9 @@ class MQTTRepositoryImplTest {
         return RepositoryHarness(repository = repository, client = client, setups = setups)
     }
 
-    private fun TestScope.startProxyCollection(repository: MQTTRepositoryImpl): Job =
-        backgroundScope.launch { repository.proxyMessageFlow.collect {} }
+    private fun TestScope.startProxyCollection(repository: MQTTRepositoryImpl): Job = backgroundScope.launch {
+        repository.proxyMessageFlow.collect {}
+    }
 
     private fun defaultRadioConfigRepository(): FakeRadioConfigRepository = FakeRadioConfigRepository().apply {
         setChannelSet(

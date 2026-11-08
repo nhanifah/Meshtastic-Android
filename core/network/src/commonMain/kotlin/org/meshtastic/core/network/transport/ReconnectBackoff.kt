@@ -26,8 +26,8 @@ import kotlin.time.Duration.Companion.milliseconds
  *
  * Attempt `n` (1-based) has a ceiling of `initial * multiplier^(n-1)`, capped at [max]. The returned delay is that
  * ceiling spread by [jitter]:
- * - [Jitter.Full] — uniform in `[0, ceiling]`. For shared servers (the public MQTT broker), where many clients reconnect
- *   after the same outage and must not arrive in lockstep.
+ * - [Jitter.Full] — uniform in `[0, ceiling]`. For shared servers (the public MQTT broker), where many clients
+ *   reconnect after the same outage and must not arrive in lockstep.
  * - [Jitter.Equal] — uniform in `[ceiling / 2, ceiling]`. For a single peer (one radio over TCP), where spreading still
  *   breaks retry synchronisation but a near-zero delay would just hammer a device that is still recovering.
  * - [Jitter.None] — exactly the ceiling. Deterministic schedules for tests.

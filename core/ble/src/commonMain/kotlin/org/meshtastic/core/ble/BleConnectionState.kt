@@ -55,9 +55,9 @@ sealed interface DisconnectReason {
     /**
      * A connection attempt failed to establish.
      *
-     * @param cause the exception behind the failure when the connect path caught one (for example a
-     *   `SecurityException` after a permission was revoked), so callers can classify it instead of retrying blindly.
-     *   `null` when the platform only reported a status code.
+     * @param cause the exception behind the failure when the connect path caught one (for example a `SecurityException`
+     *   after a permission was revoked), so callers can classify it instead of retrying blindly. `null` when the
+     *   platform only reported a status code.
      */
     data class ConnectionFailed(val cause: Throwable? = null) : DisconnectReason
 

@@ -25,12 +25,6 @@ import kotlinx.coroutines.withTimeout
 import kotlin.time.Duration
 
 /**
- * A BLE operation exceeded its own deadline. A plain [Exception] rather than a cancellation, so retry loops treat it as
- * a failed attempt to back off from instead of a shutdown request.
- */
-class BleTimeoutException(message: String, cause: Throwable? = null) : Exception(message, cause)
-
-/**
  * Runs [connect] within [timeout] and reports the outcome as a [BleConnectionState].
  *
  * Only *our own* timeout becomes [DisconnectReason.Timeout]. A `TimeoutCancellationException` is also what a caller's

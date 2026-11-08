@@ -64,7 +64,8 @@ class BleTimeoutsTest {
 
         val state = connectWithin(10.seconds) { throw failure }
 
-        val reason = assertIs<DisconnectReason.ConnectionFailed>(assertIs<BleConnectionState.Disconnected>(state).reason)
+        val reason =
+            assertIs<DisconnectReason.ConnectionFailed>(assertIs<BleConnectionState.Disconnected>(state).reason)
         // Compare type and message: coroutine stack-trace recovery may hand back a copy of the exception.
         val cause = assertIs<IllegalStateException>(reason.cause)
         assertEquals(failure.message, cause.message)

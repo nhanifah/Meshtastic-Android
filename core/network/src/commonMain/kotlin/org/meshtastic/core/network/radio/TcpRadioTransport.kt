@@ -176,16 +176,15 @@ internal constructor(
         } else {
             var completionRegistered = false
             try {
-                val job =
-                    scope.handledLaunch {
-                        val completed = withTimeoutOrNull(OPERATION_TIMEOUT) { block() } != null
-                        if (!completed) {
-                            Logger.w {
-                                "[${address.anonymizePublicHost()}] TCP $operation timed out after $OPERATION_TIMEOUT"
-                            }
-                            reconnectAfterStall(stalledJob = coroutineContext.job)
+                val job = scope.handledLaunch {
+                    val completed = withTimeoutOrNull(OPERATION_TIMEOUT) { block() } != null
+                    if (!completed) {
+                        Logger.w {
+                            "[${address.anonymizePublicHost()}] TCP $operation timed out after $OPERATION_TIMEOUT"
                         }
+                        reconnectAfterStall(stalledJob = coroutineContext.job)
                     }
+                }
                 synchronized(operationJobsLock) { operationJobs += job }
                 job.invokeOnCompletion {
                     synchronized(operationJobsLock) { operationJobs -= job }
@@ -204,9 +203,9 @@ internal constructor(
      *
      * Cancellation may have left a framed write partially emitted, so the stream cannot be reused; a fresh socket
      * restarts framing cleanly. Stopping the transport instead would leave it dead for good: nothing in the service
-     * recreates a TCP transport after a transient disconnect (TR-01). Sibling operations still queued on the dead socket
-     * are cancelled first so none of them can write the tail of a frame onto the new one. A transport that is closing
-     * or already stopped is left alone.
+     * recreates a TCP transport after a transient disconnect (TR-01). Sibling operations still queued on the dead
+     * socket are cancelled first so none of them can write the tail of a frame onto the new one. A transport that is
+     * closing or already stopped is left alone.
      */
     private fun reconnectAfterStall(stalledJob: Job) {
         lifecycle.runIfOpen {
