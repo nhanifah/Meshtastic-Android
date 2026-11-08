@@ -17,11 +17,18 @@
 package org.meshtastic.core.ble
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import kotlin.time.Duration
+
+/**
+ * A BLE operation exceeded its own deadline. A plain [Exception] rather than a cancellation, so retry loops treat it as
+ * a failed attempt to back off from instead of a shutdown request.
+ */
+class BleTimeoutException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 /**
  * Runs [connect] within [timeout] and reports the outcome as a [BleConnectionState].
@@ -44,4 +51,20 @@ internal suspend fun connectWithin(timeout: Duration, connect: suspend () -> Uni
     throw e
 } catch (_: Exception) {
     BleConnectionState.Disconnected(DisconnectReason.ConnectionFailed)
+}
+
+/**
+ * Runs a GATT profile [block] (service discovery plus caller setup) within [timeout].
+ *
+ * Our own deadline is rethrown as [BleTimeoutException]. Left as a `TimeoutCancellationException` it looked like the
+ * connection being cancelled from outside: the BLE transport rethrew it, its reconnect loop ended without
+ * `onDisconnect` and without a retry, and a hung service discovery left the radio stuck (CC-02). A caller's outer
+ * timeout or cancellation still propagates unchanged via `ensureActive()`.
+ */
+@Suppress("SuspendFunSwallowedCancellation")
+internal suspend fun <T> withProfileTimeout(timeout: Duration, block: suspend CoroutineScope.() -> T): T = try {
+    withTimeout(timeout, block)
+} catch (e: TimeoutCancellationException) {
+    currentCoroutineContext().ensureActive()
+    throw BleTimeoutException("BLE profile setup timed out after $timeout", e)
 }

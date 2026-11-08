@@ -16,16 +16,22 @@
  */
 package org.meshtastic.core.ble
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.test.fail
 import kotlin.time.Duration.Companion.seconds
 
-/** Timeout handling behind [KableBleConnection.connectAndAwait] (CC-03). */
+/** Timeout handling behind [KableBleConnection.connectAndAwait] (CC-03) and [KableBleConnection.profile] (CC-02). */
 class BleTimeoutsTest {
 
     // region CC-03: connectAndAwait must not swallow a caller's timeout
@@ -50,6 +56,45 @@ class BleTimeoutsTest {
 
         assertNull(result, "the caller's own timeout must win")
         assertFalse(continuedAfterConnect, "the caller's code must not keep running after its timeout fired")
+    }
+
+    // endregion
+
+    // region CC-02: a hung service discovery is a retryable failure, not a silent cancellation
+
+    @Test
+    fun `service discovery that never completes surfaces as BleTimeoutException`() = runTest {
+        val services = MutableStateFlow<List<String>?>(null)
+
+        val thrown =
+            try {
+                withProfileTimeout(30.seconds) { services.first { it != null } }
+                fail("profile setup must not complete while services never arrive")
+            } catch (e: CancellationException) {
+                fail("own profile timeout leaked as a cancellation, which retry loops treat as shutdown: $e")
+            } catch (e: Exception) {
+                e
+            }
+
+        assertIs<BleTimeoutException>(thrown)
+    }
+
+    @Test
+    fun `an outer timeout during profile setup still propagates as cancellation`() = runTest {
+        var cancelled = false
+
+        val result =
+            withTimeoutOrNull(1.seconds) {
+                try {
+                    withProfileTimeout(30.seconds) { awaitCancellation() }
+                } catch (e: CancellationException) {
+                    cancelled = true
+                    throw e
+                }
+            }
+
+        assertNull(result)
+        assertTrue(cancelled, "the caller's timeout must reach it as cancellation, not as BleTimeoutException")
     }
 
     // endregion
