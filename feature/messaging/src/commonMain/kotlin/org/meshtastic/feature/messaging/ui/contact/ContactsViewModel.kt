@@ -24,10 +24,12 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
 import org.koin.core.annotation.KoinViewModel
 import org.meshtastic.core.common.util.ioDispatcher
+import org.meshtastic.core.di.CoroutineDispatchers
 import org.meshtastic.core.model.Contact
 import org.meshtastic.core.model.ContactKey
 import org.meshtastic.core.model.ContactSettings
@@ -39,6 +41,7 @@ import org.meshtastic.core.model.isBroadcast
 import org.meshtastic.core.model.isFromLocal
 import org.meshtastic.core.model.util.getChannel
 import org.meshtastic.core.repository.ConnectionStateProvider
+import org.meshtastic.core.repository.ContactMessageCounts
 import org.meshtastic.core.repository.NodeRepository
 import org.meshtastic.core.repository.PacketRepository
 import org.meshtastic.core.repository.RadioConfigRepository
@@ -56,6 +59,7 @@ class ContactsViewModel(
     private val snackbarManager: SnackbarManager,
     radioConfigRepository: RadioConfigRepository,
     connectionStateProvider: ConnectionStateProvider,
+    dispatchers: CoroutineDispatchers,
 ) : ViewModel() {
     val ourNodeInfo = nodeRepository.ourNodeInfo
 
@@ -115,17 +119,26 @@ class ContactsViewModel(
         sharedContactSettings.stateInWhileSubscribed(initialValue = emptyMap())
 
     /**
+     * Each conversation's latest message with its message and unread counts. The counts come from one grouped query
+     * kept current alongside the contacts, rather than two count queries per conversation on every emission.
+     */
+    private val contactsWithCounts: Flow<Pair<Map<String, DataPacket>, Map<String, ContactMessageCounts>>> =
+        combine(packetRepository.getContacts(), packetRepository.getContactMessageCounts()) { contacts, counts ->
+            contacts to counts
+        }
+
+    /**
      * Flat contact list (channels + DMs) with empty-channel placeholders merged in, consumed by both ContactsScreen and
      * ShareScreen. ContactsScreen groups it into collapsible Channels/DirectMessages sections at render time.
      */
     val contactList =
         combine(
             identityFlow,
-            packetRepository.getContacts(),
+            contactsWithCounts,
             channels,
             sharedContactSettings,
             nodeProjection,
-        ) { identity, contacts, channelSet, settings, projection ->
+        ) { identity, (contacts, counts), channelSet, settings, projection ->
             val keyedNodes = projection.first
             val (myNodeInfo, _) = identity
             val myNodeNum = myNodeInfo?.myNodeNum ?: return@combine emptyList<Contact>()
@@ -174,8 +187,8 @@ class ContactsViewModel(
                     longName = longName,
                     lastMessageTime = if (packetData.time != 0L) packetData.time else null,
                     lastMessageText = if (fromLocal) packetData.text else "$shortName: ${packetData.text}",
-                    unreadCount = packetRepository.getUnreadCount(contactKey),
-                    messageCount = packetRepository.getMessageCount(contactKey),
+                    unreadCount = counts[contactKey]?.unreadCount ?: 0,
+                    messageCount = counts[contactKey]?.messageCount ?: 0,
                     isMuted = settings[contactKey]?.isMuted == true,
                     draft = settings[contactKey]?.draft.orEmpty(),
                     isPinned = settings[contactKey]?.pinned == true,
@@ -194,6 +207,8 @@ class ContactsViewModel(
                 )
             }
         }
+            // Mapping every conversation is the heavy part of an emission; keep it off the main thread.
+            .flowOn(dispatchers.default)
             .stateInWhileSubscribed(initialValue = emptyList())
 
     fun getNode(userId: String?) = nodeRepository.getNode(userId ?: NodeAddress.ID_BROADCAST)
