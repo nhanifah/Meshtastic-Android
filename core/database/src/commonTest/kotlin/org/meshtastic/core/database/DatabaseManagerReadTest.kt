@@ -140,7 +140,7 @@ class DatabaseManagerReadTest : DatabaseManagerTestFixture() {
 
         assertEquals(0, manager.debugReaderCount(captured))
         assertEquals(1, manager.closedDatabases.count { it === captured })
-        assertTrue(firstName in manager.deletedDatabaseNames)
+        assertFalse(firstName in manager.deletedDatabaseNames, "eviction closes the pool and keeps the file")
     }
 
     @Test
@@ -218,7 +218,7 @@ class DatabaseManagerReadTest : DatabaseManagerTestFixture() {
 
         assertEquals(0, manager.debugReaderCount(captured))
         assertEquals(1, manager.closedDatabases.count { it === captured })
-        assertTrue(firstName in manager.deletedDatabaseNames)
+        assertFalse(firstName in manager.deletedDatabaseNames, "eviction closes the pool and keeps the file")
     }
 
     @Test
@@ -272,7 +272,7 @@ class DatabaseManagerReadTest : DatabaseManagerTestFixture() {
 
         assertEquals(0, manager.debugReaderCount(captured))
         assertEquals(1, manager.closedDatabases.count { it === captured })
-        assertTrue(firstName in manager.deletedDatabaseNames)
+        assertFalse(firstName in manager.deletedDatabaseNames, "eviction closes the pool and keeps the file")
     }
 
     @Test

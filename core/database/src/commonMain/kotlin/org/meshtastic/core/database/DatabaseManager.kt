@@ -2062,6 +2062,11 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
         }
     }
 
+    /** Device databases with an open pool in [dbCache], excluding retired/legacy/default. Caller holds [mutex]. */
+    private fun openDeviceDbNamesLocked(): List<String> = dbCache.keys.filterNot {
+        it in logicallyRetired || it == DatabaseConstants.LEGACY_DB_NAME || it == DatabaseConstants.DEFAULT_DB_NAME
+    }
+
     override suspend fun cachedDeviceDbCount(): Int = withManagerOperation {
         withContext(dispatchers.io) { mutex.withLock { deviceDbNamesLocked().size } }
     }
@@ -2073,8 +2078,9 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
             val activeDbName = currentDbName
             val limit = getCurrentCacheLimit()
             val pendingRouteNames = pendingRouteDbNames(datastore.data.first())
-            // Only enforce the limit over device-specific DBs.
-            val deviceDbs = deviceDbNamesLocked()
+            // The limit bounds open device pools, not files: an evicted device keeps its database (chat history) on
+            // disk and gets a new pool when it is switched back to (DB-06).
+            val deviceDbs = openDeviceDbNamesLocked()
 
             if (deviceDbs.size <= limit) return@withLock
             val usageSnapshot = deviceDbs.associateWith { lastUsed(it) }
@@ -2103,9 +2109,7 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
             evictableVictims.forEach { name ->
                 try {
                     closeCachedDatabase(name)
-                    deleteDatabaseFilesAndMark(name)
-                    datastore.edit { it.remove(lastUsedKey(name)) }
-                    Logger.i { "Evicted cached DB ${anonymizeDbName(name)}" }
+                    Logger.i { "Closed LRU device DB pool ${anonymizeDbName(name)}; its file is kept" }
                 } catch (cancellation: CancellationException) {
                     throw cancellation
                 } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
