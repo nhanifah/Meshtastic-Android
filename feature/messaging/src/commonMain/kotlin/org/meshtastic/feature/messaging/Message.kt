@@ -87,7 +87,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.compose.collectAsLazyPagingItems
 import kotlinx.collections.immutable.ImmutableMap
 import kotlinx.collections.immutable.persistentMapOf
-import kotlinx.collections.immutable.toPersistentMap
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.meshtastic.core.common.util.HomoglyphCharacterStringTransformer
@@ -161,19 +160,16 @@ fun MessageScreen(
     val clipboardManager = LocalClipboard.current
     val focusManager = LocalFocusManager.current
 
-    val nodes by viewModel.nodeList.collectAsStateWithLifecycle()
-    val mentionCandidates by remember {
-        derivedStateOf {
-            nodes
-                .associate { it.user.id to MentionCandidate(it.user.id, it.effectiveLongName, it.user.short_name) }
-                .toPersistentMap()
-        }
-    }
+    // Both change only when a name, chip or the node order does — not on every packet's telemetry update.
+    val messageNodes by viewModel.messageNodes.collectAsStateWithLifecycle()
+    val mentionCandidates by viewModel.mentionCandidates.collectAsStateWithLifecycle()
     val ourNode by viewModel.ourNodeInfo.collectAsStateWithLifecycle()
     val connectionState by viewModel.connectionState.collectAsStateWithLifecycle()
     val channels by viewModel.channels.collectAsStateWithLifecycle()
     val quickChatActions by viewModel.quickChatActions.collectAsStateWithLifecycle(initialValue = emptyList())
-    val pagedMessages = viewModel.getMessagesFromPaged(contactKey).collectAsLazyPagingItems()
+    // Selecting the conversation is a state write, so it happens in an effect, never during composition.
+    LaunchedEffect(contactKey) { viewModel.setContactKey(contactKey) }
+    val pagedMessages = viewModel.pagedMessages.collectAsLazyPagingItems()
     val contactSettings by viewModel.contactSettings.collectAsStateWithLifecycle(initialValue = emptyMap())
     val homoglyphEncodingEnabled by viewModel.homoglyphEncodingEnabled.collectAsStateWithLifecycle(initialValue = false)
 
@@ -241,7 +237,7 @@ fun MessageScreen(
     val channelName = rawChannelName ?: retiredName.ifEmpty { unknownChannelText }
 
     val title =
-        remember(nodeId, channelName, viewModel, nodes) {
+        remember(nodeId, channelName, viewModel, messageNodes) {
             when (nodeId) {
                 NodeAddress.ID_BROADCAST -> channelName
                 else -> viewModel.getLongName(nodeId)
@@ -524,7 +520,7 @@ fun MessageScreen(
                 listState = listState,
                 state =
                 MessageListPagedState(
-                    nodes = nodes,
+                    nodeMap = messageNodes,
                     ourNode = ourNode,
                     messages = pagedMessages,
                     selectedIds = selectedMessageIds,
