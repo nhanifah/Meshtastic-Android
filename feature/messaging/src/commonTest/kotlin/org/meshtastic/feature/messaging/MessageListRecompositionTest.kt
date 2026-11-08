@@ -103,7 +103,6 @@ class MessageListRecompositionTest {
 
         /** Anything else that recomposes the screen: a keystroke, a connection-state change. */
         var unrelated by mutableIntStateOf(0)
-
     }
 
     private fun ComposeUiTest.setList(harness: Harness) {
@@ -185,8 +184,9 @@ class MessageListRecompositionTest {
     }
 
     /** What nearly every packet does to a node: a new last-heard time and signal reading. */
-    private fun telemetryUpdate(round: Int) =
-        nodes.map { it.copy(lastHeard = 1_000 + round, snr = round.toFloat(), rssi = -round) }
+    private fun telemetryUpdate(round: Int) = nodes.map {
+        it.copy(lastHeard = 1_000 + round, snr = round.toFloat(), rssi = -round)
+    }
 
     @Test
     fun telemetryOnlyNodeUpdatesDoNotRecomposeTheRows() = runComposeUiTest {

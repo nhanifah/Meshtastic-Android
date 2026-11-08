@@ -118,9 +118,6 @@ private fun Int.shiftedBy(replacements: List<MentionReplacement>): Int {
     return this + delta
 }
 
-private fun IntRange.shiftedBy(replacements: List<MentionReplacement>): IntRange =
-    first.shiftedBy(replacements) until (last + 1).shiftedBy(replacements)
-
 private fun InlineStyle.toSpanStyle(): SpanStyle = when (this) {
     InlineStyle.Bold -> SpanStyle(fontWeight = FontWeight.Bold)
     InlineStyle.Italic -> SpanStyle(fontStyle = FontStyle.Italic)
@@ -151,8 +148,11 @@ internal fun buildAnnotatedStringWithLinks(
     // 2) Substitute each mention token with its live display name, then shift the markdown spans so they stay aligned.
     val substitution = substituteMentions(parsed.displayText, mentionName)
     val display = substitution.display
-    val styleSpans = parsed.styleSpans.map { it.range.shiftedBy(substitution.replacements) to it.style }
-    val linkSpans = parsed.linkSpans.map { it.range.shiftedBy(substitution.replacements) to it.url }
+    val shift = { range: IntRange ->
+        range.first.shiftedBy(substitution.replacements) until (range.last + 1).shiftedBy(substitution.replacements)
+    }
+    val styleSpans = parsed.styleSpans.map { shift(it.range) to it.style }
+    val linkSpans = parsed.linkSpans.map { shift(it.range) to it.url }
     val autoLinks = collectAutolinkMatches(display)
 
     return buildAnnotatedString {

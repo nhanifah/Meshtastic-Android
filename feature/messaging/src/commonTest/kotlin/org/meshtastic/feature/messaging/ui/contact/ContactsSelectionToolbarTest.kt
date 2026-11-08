@@ -103,7 +103,8 @@ class ContactsSelectionToolbarTest {
                 snackbarManager = SnackbarManager(),
                 radioConfigRepository = radioConfigRepository,
                 connectionStateProvider = connectionStateProvider,
-                dispatchers = CoroutineDispatchers(io = testDispatcher, main = testDispatcher, default = testDispatcher),
+                dispatchers =
+                CoroutineDispatchers(io = testDispatcher, main = testDispatcher, default = testDispatcher),
             )
         setContent {
             MaterialTheme {

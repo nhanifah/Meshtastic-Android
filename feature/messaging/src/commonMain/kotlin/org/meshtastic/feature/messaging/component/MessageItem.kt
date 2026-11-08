@@ -374,7 +374,8 @@ fun MessageItem(
         // An archived conversation cannot send, so the swipe neither renders nor arms. Left in place it would buzz
         // at the threshold and then drop the reply silently.
         if (canReply) {
-            // A lambda, read in the draw phase: reading the offset here would recompose the whole bubble every frame.
+            // A lambda, read in the draw phase: reading the offset here would recompose the whole bubble every
+            // frame.
             ReplySwipeAffordance(
                 progress = { (swipeOffset.value * swipeSign / swipeThresholdPx).coerceIn(0f, 1f) },
                 modifier = Modifier.align(if (message.fromLocal) Alignment.CenterEnd else Alignment.CenterStart),

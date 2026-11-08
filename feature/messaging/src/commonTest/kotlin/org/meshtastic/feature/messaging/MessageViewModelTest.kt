@@ -17,6 +17,7 @@
 package org.meshtastic.feature.messaging
 
 import androidx.lifecycle.SavedStateHandle
+import androidx.paging.PagingData
 import app.cash.turbine.test
 import dev.mokkery.MockMode
 import dev.mokkery.answering.calls
@@ -30,7 +31,6 @@ import dev.mokkery.verify.VerifyMode
 import dev.mokkery.verifySuspend
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import androidx.paging.PagingData
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -441,13 +441,17 @@ class MessageViewModelTest {
         // The settings table also stores the draft and the read marker; neither changes what the pager loads.
         repeat(10) { i ->
             contactSettingsFlow.value =
-                mapOf(contact to ContactSettings(contactKey = contact, draft = "draft $i", lastReadMessageUuid = i.toLong()))
+                mapOf(
+                    contact to
+                        ContactSettings(contactKey = contact, draft = "draft $i", lastReadMessageUuid = i.toLong()),
+                )
             advanceUntilIdle()
         }
         assertEquals(1, pagerBuilds)
 
         // Toggling per-contact filtering does change the query, so it must still rebuild once.
-        contactSettingsFlow.value = mapOf(contact to ContactSettings(contactKey = contact, filteringDisabled = true))
+        contactSettingsFlow.value =
+            mapOf(contact to ContactSettings(contactKey = contact, filteringDisabled = true))
         advanceUntilIdle()
         assertEquals(2, pagerBuilds)
     }
@@ -504,7 +508,11 @@ class MessageViewModelTest {
             nodeRepository.setNodes(testNodes.map { it.copy(lastHeard = 1_000 + i, snr = i.toFloat(), rssi = -i) })
             advanceUntilIdle()
         }
-        assertEquals(settled, emissions.size, "message rows got ${emissions.size - settled} node maps for telemetry")
+        assertEquals(
+            settled,
+            emissions.size,
+            "message rows got ${emissions.size - settled} node maps for telemetry",
+        )
         testNodes.forEach { assertSame(first[it.num], emissions.last()[it.num]) }
 
         // A rename is drawn, so it must arrive, and only the renamed node is a new instance.

@@ -253,7 +253,7 @@ class ContactsViewModelTest {
     }
 
     @Test
-    fun `contact list counts come from one grouped query, not two per conversation`() = runTest(testDispatcher) {
+    fun `contact list counts come from one grouped query not two per conversation`() = runTest(testDispatcher) {
         nodeRepository.setMyNodeInfo(myNodeInfo())
         nodeRepository.setMyId("!00000001")
         val dms =

@@ -224,6 +224,8 @@ private data class MessageRowOptions(
  * Everything a row can do, created once per list. Each action reads the list's current state when it runs, so rows hold
  * one unchanging instance instead of a fresh lambda per recomposition capturing whatever was current then.
  */
+// One field per MessageItem callback; splitting it would only hand rows several objects instead of one.
+@Suppress("LongParameterList")
 private class MessageRowActions(
     val toggleSelected: (Long) -> Unit,
     val onBubbleClick: (Long) -> Unit,
@@ -427,6 +429,22 @@ private fun MessageListPagedContent(
                             if (startsNewDay) DateSeparator(timestampMillis = message.displayTime)
                             if (isFirstUnread) UnreadMessagesDivider()
                             RenderPagedChatMessageRow(
+                                message = message,
+                                ourNode = ourNode,
+                                nodeMap = state.nodeMap,
+                                isSelected = selected,
+                                inSelectionMode = inSelectionMode,
+                                quickReactionsOpen = openReactionBarFor == message.uuid,
+                                showUserName = !hasSamePrev,
+                                hasSamePrev = hasSamePrev,
+                                hasSameNext = hasSameNext,
+                                options = rowOptions,
+                                quickEmojis = quickEmojis,
+                                actions = actions,
+                            )
+                        }
+                    } else {
+                        RenderPagedChatMessageRow(
                             message = message,
                             ourNode = ourNode,
                             nodeMap = state.nodeMap,
@@ -439,24 +457,8 @@ private fun MessageListPagedContent(
                             options = rowOptions,
                             quickEmojis = quickEmojis,
                             actions = actions,
+                            modifier = itemModifier,
                         )
-                        }
-                    } else {
-                        RenderPagedChatMessageRow(
-                        message = message,
-                        ourNode = ourNode,
-                        nodeMap = state.nodeMap,
-                        isSelected = selected,
-                        inSelectionMode = inSelectionMode,
-                        quickReactionsOpen = openReactionBarFor == message.uuid,
-                        showUserName = !hasSamePrev,
-                        hasSamePrev = hasSamePrev,
-                        hasSameNext = hasSameNext,
-                        options = rowOptions,
-                        quickEmojis = quickEmojis,
-                        actions = actions,
-                        modifier = itemModifier,
-                    )
                     }
                 }
             }
