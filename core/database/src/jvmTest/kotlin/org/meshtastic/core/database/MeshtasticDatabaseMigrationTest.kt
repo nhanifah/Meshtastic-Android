@@ -756,8 +756,9 @@ class MeshtasticDatabaseMigrationTest {
                 queryColumn(connection, "SELECT uuid $byTime"),
             )
             assertEquals(
-                listOf(MessageStatus.QUEUED, MessageStatus.ENROUTE, MessageStatus.RECEIVED)
-                    .map { it.ordinal.toString() } + listOf("0", "0", "0"),
+                listOf(MessageStatus.QUEUED, MessageStatus.ENROUTE, MessageStatus.RECEIVED).map {
+                    it.ordinal.toString()
+                } + listOf("0", "0", "0"),
                 queryColumn(connection, "SELECT status $byTime"),
             )
             val queuePlan = queryPlan(connection, "SELECT * FROM packet WHERE status = 2 ORDER BY received_time")

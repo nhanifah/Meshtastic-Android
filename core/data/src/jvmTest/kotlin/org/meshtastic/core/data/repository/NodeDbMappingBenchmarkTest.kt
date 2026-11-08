@@ -46,9 +46,9 @@ import kotlin.time.Duration
 import kotlin.time.measureTime
 
 /**
- * `nodeDBbyNum` re-reads every node on any node write, and each emission used to map every row to a fresh [Node].
- * Seeds [NODE_COUNT] nodes, applies [UPSERTS] single-node updates (each one a full re-read of freshly decoded rows, as
- * Room delivers them), and prints how many [Node] objects each emission allocates and the mapping cost.
+ * `nodeDBbyNum` re-reads every node on any node write, and each emission used to map every row to a fresh [Node]. Seeds
+ * [NODE_COUNT] nodes, applies [UPSERTS] single-node updates (each one a full re-read of freshly decoded rows, as Room
+ * delivers them), and prints how many [Node] objects each emission allocates and the mapping cost.
  */
 class NodeDbMappingBenchmarkTest {
     private val testDispatcher = UnconfinedTestDispatcher()
@@ -96,26 +96,27 @@ class NodeDbMappingBenchmarkTest {
         }
 
         println(
-            "DB-07 benchmark: $NODE_COUNT nodes, $UPSERTS single-node upserts: ${newNodes / UPSERTS} new Node objects " +
-                "per emission, ${bytes / UPSERTS / 1024} KiB allocated and ${time / UPSERTS} per emission (mapping)",
+            "DB-07 benchmark: $NODE_COUNT nodes, $UPSERTS single-node upserts: " +
+                "${newNodes / UPSERTS} new Node objects per emission, ${bytes / UPSERTS / 1024} KiB allocated and ${time / UPSERTS} per emission (mapping)",
         )
     }
 
     /** Every row freshly built, protos included, the way each Room re-query decodes them. */
-    private fun freshRows(lastHeard: IntArray): Map<Int, NodeWithRelations> = (0 until NODE_COUNT).associateWith { num ->
-        val user =
-            User.ADAPTER.decode(
-                User.Builder()
-                    .also {
-                        it.id = "!%08x".format(num)
-                        it.long_name = "Node $num"
-                        it.short_name = "N$num"
-                    }
-                    .build()
-                    .encode(),
-            )
-        NodeWithRelations(NodeEntity(num = num, user = user, lastHeard = lastHeard[num]), metadata = null)
-    }
+    private fun freshRows(lastHeard: IntArray): Map<Int, NodeWithRelations> =
+        (0 until NODE_COUNT).associateWith { num ->
+            val user =
+                User.ADAPTER.decode(
+                    User.Builder()
+                        .also {
+                            it.id = "!%08x".format(num)
+                            it.long_name = "Node $num"
+                            it.short_name = "N$num"
+                        }
+                        .build()
+                        .encode(),
+                )
+            NodeWithRelations(NodeEntity(num = num, user = user, lastHeard = lastHeard[num]), metadata = null)
+        }
 
     private companion object {
         const val NODE_COUNT = 1_000

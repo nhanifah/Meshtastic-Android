@@ -38,13 +38,13 @@ import org.meshtastic.core.database.entity.PacketEntity
 import org.meshtastic.core.database.entity.toReaction
 import org.meshtastic.core.di.CoroutineDispatchers
 import org.meshtastic.core.model.ContactSettings
-import org.meshtastic.core.repository.ContactMessageCounts
 import org.meshtastic.core.model.DataPacket
 import org.meshtastic.core.model.Message
 import org.meshtastic.core.model.MessageStatus
 import org.meshtastic.core.model.Node
 import org.meshtastic.core.model.NodeAddress
 import org.meshtastic.core.model.Reaction
+import org.meshtastic.core.repository.ContactMessageCounts
 import org.meshtastic.core.repository.PersistedPacket
 import org.meshtastic.core.repository.PersistedPacketId
 import org.meshtastic.core.repository.PersistedReaction
@@ -86,7 +86,9 @@ class PacketRepositoryImpl(private val dbManager: DatabaseProvider, private val 
     }
 
     override fun getContactMessageCounts(): Flow<Map<String, ContactMessageCounts>> = dbManager
-        .observeCurrentDb("PacketRepository.getContactMessageCounts") { db -> db.packetDao().getContactMessageCounts() }
+        .observeCurrentDb("PacketRepository.getContactMessageCounts") { db ->
+            db.packetDao().getContactMessageCounts()
+        }
         .map { rows -> rows.associate { it.contactKey to ContactMessageCounts(it.messageCount, it.unreadCount) } }
 
     override fun getDirectContactKey(nodeId: String): Flow<String?> {
@@ -106,30 +108,29 @@ class PacketRepositoryImpl(private val dbManager: DatabaseProvider, private val 
         getNode: suspend (String?) -> Node,
     ): List<Message> {
         if (limit <= 0 || perContactLimit <= 0) return emptyList()
-        val picked =
-            dbManager.withReadDb { db ->
-                val dao = db.packetDao()
-                val picked = mutableListOf<PacketEntity>()
-                val takenPerContact = mutableMapOf<String, Int>()
-                var beforeTime = Long.MAX_VALUE
-                var beforeUuid = Long.MAX_VALUE
-                do {
-                    val page = dao.getRecentMessagesPage(beforeTime, beforeUuid, RECENT_MESSAGES_PAGE_SIZE)
-                    for (entity in page) {
-                        if (picked.size == limit) break
-                        val taken = takenPerContact[entity.packet.contact_key] ?: 0
-                        if (taken < perContactLimit) {
-                            picked += entity
-                            takenPerContact[entity.packet.contact_key] = taken + 1
-                        }
+        val picked = dbManager.withReadDb { db ->
+            val dao = db.packetDao()
+            val picked = mutableListOf<PacketEntity>()
+            val takenPerContact = mutableMapOf<String, Int>()
+            var beforeTime = Long.MAX_VALUE
+            var beforeUuid = Long.MAX_VALUE
+            do {
+                val page = dao.getRecentMessagesPage(beforeTime, beforeUuid, RECENT_MESSAGES_PAGE_SIZE)
+                for (entity in page) {
+                    if (picked.size == limit) break
+                    val taken = takenPerContact[entity.packet.contact_key] ?: 0
+                    if (taken < perContactLimit) {
+                        picked += entity
+                        takenPerContact[entity.packet.contact_key] = taken + 1
                     }
-                    page.lastOrNull()?.let {
-                        beforeTime = it.packet.received_time
-                        beforeUuid = it.packet.uuid
-                    }
-                } while (picked.size < limit && page.size == RECENT_MESSAGES_PAGE_SIZE)
-                picked
-            }
+                }
+                page.lastOrNull()?.let {
+                    beforeTime = it.packet.received_time
+                    beforeUuid = it.packet.uuid
+                }
+            } while (picked.size < limit && page.size == RECENT_MESSAGES_PAGE_SIZE)
+            picked
+        }
         val cachedGetNode = memoize(getNode)
         return picked.map { it.toMessage(cachedGetNode) }
     }
@@ -324,7 +325,9 @@ class PacketRepositoryImpl(private val dbManager: DatabaseProvider, private val 
         ),
         pagingSourceFactory = {
             val dao = dbManager.currentDb.value.packetDao()
-            ReplyParentPagingSource(pagingSource(dao)) { page -> batchGetReplyParents(dao, page.replyIds(), contactKey) }
+            ReplyParentPagingSource(pagingSource(dao)) { page ->
+                batchGetReplyParents(dao, page.replyIds(), contactKey)
+            }
         },
     )
         .flow
@@ -703,8 +706,10 @@ class PacketRepositoryImpl(private val dbManager: DatabaseProvider, private val 
     }
 }
 
-private fun List<PacketEntity>.replyIds(): List<Int> =
-    mapNotNull { it.packet.data.replyId?.takeIf { id -> id != 0 } }.distinct()
+private fun List<PacketEntity>.replyIds(): List<Int> = mapNotNull {
+    it.packet.data.replyId?.takeIf { id -> id != 0 }
+}
+    .distinct()
 
 /**
  * Room's message [PagingSource] with each page's reply parents fetched in one batch while the page loads, from the same

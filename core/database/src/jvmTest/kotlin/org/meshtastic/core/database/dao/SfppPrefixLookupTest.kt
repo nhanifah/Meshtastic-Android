@@ -89,18 +89,17 @@ class SfppPrefixLookupTest {
     @Test
     fun `the prefix lookups seek an index instead of scanning`() = runBlocking {
         for ((table, order) in listOf("packet" to "received_time DESC", "reactions" to "timestamp DESC")) {
-            val plan =
-                db.useReaderConnection { connection ->
-                    connection.usePrepared(
-                        "EXPLAIN QUERY PLAN SELECT * FROM $table WHERE sfpp_prefix = substr(?, 1, 8) " +
-                            "ORDER BY $order LIMIT 1",
-                    ) { statement ->
-                        statement.bindBlob(1, sharedPrefix)
-                        buildList {
-                            while (statement.step()) add(statement.getText(QUERY_PLAN_DETAIL_COLUMN))
-                        }
+            val plan = db.useReaderConnection { connection ->
+                connection.usePrepared(
+                    "EXPLAIN QUERY PLAN SELECT * FROM $table WHERE sfpp_prefix = substr(?, 1, 8) " +
+                        "ORDER BY $order LIMIT 1",
+                ) { statement ->
+                    statement.bindBlob(1, sharedPrefix)
+                    buildList {
+                        while (statement.step()) add(statement.getText(QUERY_PLAN_DETAIL_COLUMN))
                     }
                 }
+            }
             assertTrue(plan.any { "index_${table}_sfpp_prefix" in it }, "$table: $plan")
             assertTrue(plan.none { it.startsWith("SCAN $table") }, "$table: $plan")
         }

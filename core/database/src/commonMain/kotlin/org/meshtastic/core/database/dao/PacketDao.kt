@@ -132,8 +132,8 @@ interface PacketDao {
     fun getContactMessageCounts(): Flow<List<ContactMessageCountRow>>
 
     /**
-     * The most recently used of [contactKeys] that holds an unfiltered text message, or null. Lets a screen ask
-     * whether a conversation exists without observing every contact.
+     * The most recently used of [contactKeys] that holds an unfiltered text message, or null. Lets a screen ask whether
+     * a conversation exists without observing every contact.
      */
     @Query(
         """
@@ -556,9 +556,9 @@ interface PacketDao {
     suspend fun findPacketsWithId(packetId: Int): List<Packet>
 
     /**
-     * The packet whose SF++ hash shares [hash]'s 8-byte prefix, served by `index_packet_sfpp_prefix`. Two rows can share
-     * a prefix (a duplicate row, or a cross-transport merge), so the newest one wins rather than whichever SQLite meets
-     * first.
+     * The packet whose SF++ hash shares [hash]'s 8-byte prefix, served by `index_packet_sfpp_prefix`. Two rows can
+     * share a prefix (a duplicate row, or a cross-transport merge), so the newest one wins rather than whichever SQLite
+     * meets first.
      */
     @Query(
         """

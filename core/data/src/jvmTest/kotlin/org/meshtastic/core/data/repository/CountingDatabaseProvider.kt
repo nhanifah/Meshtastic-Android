@@ -26,8 +26,8 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * A [FakeDatabaseProvider] that counts what each named database Flow hands the repository: one emission per re-run of
- * the query, and the rows (list or map entries) in it. Rows delivered are rows Room decoded, so this is the per-emission
- * decode cost a repository Flow pays, measured from the outside.
+ * the query, and the rows (list or map entries) in it. Rows delivered are rows Room decoded, so this is the
+ * per-emission decode cost a repository Flow pays, measured from the outside.
  */
 class CountingDatabaseProvider(private val delegate: FakeDatabaseProvider = FakeDatabaseProvider()) :
     DatabaseProvider by delegate {

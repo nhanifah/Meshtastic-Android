@@ -79,10 +79,7 @@ interface PacketRepository {
      * conversation can be keyed the legacy way (bare node id) or with a channel prefix, so every spelling counts.
      */
     fun getDirectContactKey(nodeId: String): Flow<String?> = getContacts().map { contacts ->
-        contacts.entries
-            .filter { ContactKey(it.key).addressString == nodeId }
-            .maxByOrNull { it.value.time }
-            ?.key
+        contacts.entries.filter { ContactKey(it.key).addressString == nodeId }.maxByOrNull { it.value.time }?.key
     }
 
     /**
@@ -97,7 +94,8 @@ interface PacketRepository {
         .first()
         .keys
         .flatMap { key ->
-            getMessagesFrom(contact = key, limit = perContactLimit, includeFiltered = false, getNode = getNode).first()
+            getMessagesFrom(contact = key, limit = perContactLimit, includeFiltered = false, getNode = getNode)
+                .first()
         }
         .sortedByDescending { it.receivedTime }
         .take(limit)

@@ -87,17 +87,17 @@ class ReplyParentPagingTest {
             insert(dao, index, id = PARENT_ID_OFFSET + index, replyId = null, text = "MSG-$index")
         }
         for (index in 0 until PAGE_SIZE) {
-            insert(dao, PAGE_SIZE + index, id = REPLY_ID_OFFSET + index, replyId = PARENT_ID_OFFSET + index, "RE-$index")
+            insert(
+                dao,
+                PAGE_SIZE + index,
+                id = REPLY_ID_OFFSET + index,
+                replyId = PARENT_ID_OFFSET + index,
+                "RE-$index",
+            )
         }
     }
 
-    private suspend fun insert(
-        dao: PacketDao,
-        time: Int,
-        id: Int,
-        replyId: Int?,
-        text: String,
-    ) {
+    private suspend fun insert(dao: PacketDao, time: Int, id: Int, replyId: Int?, text: String) {
         val data =
             DataPacket(
                 to = "^all",

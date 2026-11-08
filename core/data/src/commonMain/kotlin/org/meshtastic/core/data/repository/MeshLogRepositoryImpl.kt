@@ -46,12 +46,12 @@ import org.meshtastic.core.repository.MeshLogPrefs
 import org.meshtastic.core.repository.MeshLogRepository
 import org.meshtastic.core.repository.MeshLogRepository.Companion.DEFAULT_MAX_LOGS
 import org.meshtastic.core.repository.MeshLogRetention
-import org.meshtastic.core.database.entity.MeshLog as LogEntity
 import org.meshtastic.proto.EnvironmentMetrics
 import org.meshtastic.proto.MeshPacket
 import org.meshtastic.proto.MyNodeInfo
 import org.meshtastic.proto.PortNum
 import org.meshtastic.proto.Telemetry
+import org.meshtastic.core.database.entity.MeshLog as LogEntity
 
 /**
  * Repository implementation for managing and retrieving logs from the local database.
@@ -123,8 +123,14 @@ open class MeshLogRepositoryImpl(
     /** Retrieves telemetry history for a specific node, automatically handling local node redirection. */
     override fun getTelemetryFrom(nodeNum: Int): Flow<List<Telemetry>> = effectiveLogId(nodeNum)
         .flatMapLatest { logId ->
-            observeLogSlice("MeshLogRepository.getTelemetryFrom", logId, PortNum.TELEMETRY_APP.value)
-                .mapLatest { list -> list.map { it.asExternalModel() }.mapNotNull(::parseTelemetryLog) }
+            observeLogSlice(
+                "MeshLogRepository.getTelemetryFrom",
+                logId,
+                PortNum.TELEMETRY_APP.value,
+            )
+                .mapLatest { list ->
+                    list.map { it.asExternalModel() }.mapNotNull(::parseTelemetryLog)
+                }
         }
         .flowOn(dispatchers.io)
         .conflate()
@@ -136,18 +142,18 @@ open class MeshLogRepositoryImpl(
      */
     override fun getRequestLogs(targetNodeNum: Int, portNum: PortNum): Flow<List<MeshLog>> =
         observeLogSlice("MeshLogRepository.getRequestLogs", MeshLog.NODE_NUM_LOCAL, portNum.value)
-        .map { list ->
-            list
-                .map { it.asExternalModel() }
-                .filter { log ->
-                    val packet = log.fromRadio.packet ?: return@filter false
-                    log.fromNum == MeshLog.NODE_NUM_LOCAL &&
-                        packet.to == targetNodeNum &&
-                        packet.decoded?.want_response == true
-                }
-        }
-        .distinctUntilChanged()
-        .conflate()
+            .map { list ->
+                list
+                    .map { it.asExternalModel() }
+                    .filter { log ->
+                        val packet = log.fromRadio.packet ?: return@filter false
+                        log.fromNum == MeshLog.NODE_NUM_LOCAL &&
+                            packet.to == targetNodeNum &&
+                            packet.decoded?.want_response == true
+                    }
+            }
+            .distinctUntilChanged()
+            .conflate()
 
     override fun getInboundRequestLogs(portNum: PortNum): Flow<List<MeshLog>> = dbManager
         .observeCurrentDb("MeshLogRepository.getInboundRequestLogs") { db ->

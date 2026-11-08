@@ -559,8 +559,7 @@ abstract class CommonPacketDaoTest {
             )
         }
 
-        val fetched =
-            packetIds.chunked(chunkSize).flatMap { packetDao.getPacketsByPacketIdsAndContact(it, contactKey) }
+        val fetched = packetIds.chunked(chunkSize).flatMap { packetDao.getPacketsByPacketIdsAndContact(it, contactKey) }
         assertEquals(totalPackets, fetched.size)
         assertEquals(packetIds.toSet(), fetched.map { it.packet.packetId }.toSet())
     }

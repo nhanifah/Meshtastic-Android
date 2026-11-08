@@ -184,8 +184,9 @@ const val SFPP_PREFIX_BYTES = 8
  * The first [SFPP_PREFIX_BYTES] of [hash], as SQL's `substr(hash, 1, 8)` returns them, so a lookup can compare an
  * indexed column instead of computing `substr` for every row.
  */
-fun sfppPrefixOf(hash: ByteString?): ByteString? =
-    hash?.let { if (it.size <= SFPP_PREFIX_BYTES) it else it.substring(0, SFPP_PREFIX_BYTES) }
+fun sfppPrefixOf(hash: ByteString?): ByteString? = hash?.let {
+    if (it.size <= SFPP_PREFIX_BYTES) it else it.substring(0, SFPP_PREFIX_BYTES)
+}
 
 @Suppress("ConstructorParameterNaming")
 @Entity(tableName = "contact_settings")

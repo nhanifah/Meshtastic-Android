@@ -30,9 +30,10 @@ import kotlin.test.assertEquals
 import kotlin.time.measureTimedValue
 
 /**
- * The contact list, node detail, AI assistant and conversation shortcuts all observe [PacketRepositoryImpl.getContacts],
- * which re-runs on every write to `packet`. Seeds [MESSAGE_COUNT] text messages over [CONTACT_COUNT] conversations and
- * prints the rows each emission decodes, plus the query count of the AI assistant's recent-messages read.
+ * The contact list, node detail, AI assistant and conversation shortcuts all observe
+ * [PacketRepositoryImpl.getContacts], which re-runs on every write to `packet`. Seeds [MESSAGE_COUNT] text messages
+ * over [CONTACT_COUNT] conversations and prints the rows each emission decodes, plus the query count of the AI
+ * assistant's recent-messages read.
  */
 class ContactQueriesBenchmarkTest {
     private val dbProvider = CountingDatabaseProvider()
@@ -60,8 +61,10 @@ class ContactQueriesBenchmarkTest {
                 "median ${times[times.size / 2]} per emission (min ${times.first()}, max ${times.last()})",
         )
         assertEquals(CONTACT_COUNT, contacts.size)
-        assertEquals((0 until CONTACT_COUNT).map { "MSG-${MESSAGE_COUNT - CONTACT_COUNT + it}" }.toSet(),
-            contacts.values.map { String(it.bytes!!.toByteArray()) }.toSet())
+        assertEquals(
+            (0 until CONTACT_COUNT).map { "MSG-${MESSAGE_COUNT - CONTACT_COUNT + it}" }.toSet(),
+            contacts.values.map { String(it.bytes!!.toByteArray()) }.toSet(),
+        )
     }
 
     @Test
@@ -75,15 +78,19 @@ class ContactQueriesBenchmarkTest {
                     .getContacts()
                     .first()
                     .keys
-                    .flatMap { repository.getMessagesFrom(it, limit = PER_CONTACT, includeFiltered = false, getNode = getNode).first() }
+                    .flatMap {
+                        repository
+                            .getMessagesFrom(it, limit = PER_CONTACT, includeFiltered = false, getNode = getNode)
+                            .first()
+                    }
                     .sortedByDescending { it.receivedTime }
                     .take(LIMIT)
             }
         val legacyQueries = dbProvider.totalEmissions() + dbProvider.oneShotReads.get()
         val legacyRows = dbProvider.totalRows()
         println(
-            "DB-02 benchmark: AI recent messages, query per contact: $legacyQueries queries, $legacyRows rows decoded, " +
-                "$legacyTime",
+            "DB-02 benchmark: AI recent messages, query per contact: $legacyQueries queries, " +
+                "$legacyRows rows decoded, $legacyTime",
         )
         assertEquals(LIMIT, legacy.size)
 

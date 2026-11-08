@@ -140,6 +140,7 @@ class NodeDetailLogFlowsBenchmarkTest {
             val log =
                 when {
                     index < VIEWED_TELEMETRY -> telemetryLog("seed-own-$index", VIEWED_NODE, index.toLong())
+
                     index < VIEWED_TELEMETRY + LOCAL_CONFIG_LOGS ->
                         MeshLog(
                             uuid = "seed-local-$index",
@@ -147,6 +148,7 @@ class NodeDetailLogFlowsBenchmarkTest {
                             received_date = index.toLong(),
                             raw_message = "",
                         )
+
                     else -> telemetryLog("seed-other-$index", OTHER_NODE + index % 40, index.toLong())
                 }
             dao.insert(log.asEntity())
@@ -159,7 +161,9 @@ class NodeDetailLogFlowsBenchmarkTest {
         received_date = 0,
         raw_message = "",
         fromRadio =
-        FromRadio.Builder().also { it.my_info = MyNodeInfo.Builder().also { b -> b.my_node_num = 1 }.build() }.build(),
+        FromRadio.Builder()
+            .also { it.my_info = MyNodeInfo.Builder().also { b -> b.my_node_num = 1 }.build() }
+            .build(),
     )
 
     private fun telemetryLog(uuid: String, fromNum: Int, time: Long): MeshLog {

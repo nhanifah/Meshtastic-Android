@@ -274,8 +274,8 @@ abstract class MeshtasticDatabase : RoomDatabase() {
         /**
          * Adds the columns and indexes the hot queries filter on, and backfills them from the data they mirror.
          *
-         * Every change is in place (`ADD COLUMN`, `CREATE INDEX`): `packet` is never rebuilt, so its rowids stay put and
-         * the `packet_fts` external-content index stays valid (see [MIGRATION_52_53]).
+         * Every change is in place (`ADD COLUMN`, `CREATE INDEX`): `packet` is never rebuilt, so its rowids stay put
+         * and the `packet_fts` external-content index stays valid (see [MIGRATION_52_53]).
          * - `packet.status` mirrors `data.status` from the stored JSON, so the send queue reads `WHERE status = ?`
          *   instead of decoding every packet. `status` is serialized by enum name; a missing or unknown name is
          *   `UNKNOWN` (0), as [Converters.intToMessageStatus] reads it.
@@ -324,26 +324,20 @@ abstract class MeshtasticDatabase : RoomDatabase() {
             }
 
         /** SQL mapping the JSON `status` name in [column] to the ordinal [Converters] stores for a [MessageStatus]. */
-        private fun messageStatusFromJsonSql(column: String): String =
-            MessageStatus.entries.joinToString(
-                separator = " ",
-                prefix = "CASE json_extract($column, '$.status') ",
-                postfix = " ELSE ${MessageStatus.UNKNOWN.ordinal} END",
-            ) { "WHEN '${it.name}' THEN ${it.ordinal}" }
-
-        /**
-         * Schema versions older than the first exported schema (3). No migration can start from them, so they are the
-         * only versions Room may still drop and recreate. Every other missing path, including a downgrade from a newer
-         * build, fails the open with an [IllegalStateException] and leaves the file untouched.
-         */
-        private val PRE_EXPORT_SCHEMA_VERSIONS = intArrayOf(1, 2)
+        private fun messageStatusFromJsonSql(column: String): String = MessageStatus.entries.joinToString(
+            separator = " ",
+            prefix = "CASE json_extract($column, '$.status') ",
+            postfix = " ELSE ${MessageStatus.UNKNOWN.ordinal} END",
+        ) {
+            "WHEN '${it.name}' THEN ${it.ordinal}"
+        }
 
         /**
          * Configures a [RoomDatabase.Builder] with standard settings for this project.
          *
-         * Destructive fallback is limited to [PRE_EXPORT_SCHEMA_VERSIONS]. A blanket fallback silently wiped messages,
-         * nodes and logs for anyone who downgraded (beta to stable through F-Droid or Obtainium), and for any build that
-         * shipped a schema bump without its migration.
+         * Destructive fallback is limited to the pre-export schemas 1 and 2. A blanket fallback silently wiped
+         * messages, nodes and logs for anyone who downgraded (beta to stable through F-Droid or Obtainium), and for any
+         * build that shipped a schema bump without its migration.
          *
          * All platforms force [setSingleConnectionPool]. Without it, Room defaults to a 4-reader pool for named
          * databases, and under coroutine cancellation churn (e.g. DB switches via `flatMapLatest`) the reader-pool
@@ -358,7 +352,9 @@ abstract class MeshtasticDatabase : RoomDatabase() {
          */
         @OptIn(ExperimentalCoroutinesApi::class)
         fun <T : RoomDatabase> RoomDatabase.Builder<T>.configureCommon(): RoomDatabase.Builder<T> =
-            this.fallbackToDestructiveMigrationFrom(dropAllTables = false, *PRE_EXPORT_SCHEMA_VERSIONS)
+            // Only the schemas older than the first exported one (3) may still be dropped and recreated: no migration
+            // can start from them. Any other missing path, a downgrade included, fails the open and keeps the file.
+            this.fallbackToDestructiveMigrationFrom(dropAllTables = false, 1, 2)
                 .addCallback(DestructiveMigrationReporter)
                 .addMigrations(MIGRATION_52_53, MIGRATION_63_64, MIGRATION_67_68)
                 .setSingleConnectionPool()
@@ -390,7 +386,7 @@ object AutoMigration34to35 : AutoMigrationSpec
 @DeleteColumn(tableName = "device_link", columnName = "original_url")
 object AutoMigration42to43 : AutoMigrationSpec
 
-/** Reports the destructive migration Room still performs for [PRE_EXPORT_SCHEMA_VERSIONS], so it never goes unseen. */
+/** Reports the destructive migration Room still performs for schemas 1 and 2, so it never goes unseen. */
 private object DestructiveMigrationReporter : RoomDatabase.Callback() {
     override suspend fun onDestructiveMigration(connection: SQLiteConnection) {
         Exceptions.report(

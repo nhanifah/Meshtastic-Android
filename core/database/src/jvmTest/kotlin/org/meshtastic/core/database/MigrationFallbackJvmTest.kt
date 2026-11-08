@@ -45,14 +45,13 @@ class MigrationFallbackJvmTest {
         fileSystem.deleteRecursively(dir)
     }
 
-    private fun open(file: Path): MeshtasticDatabase =
-        Room.databaseBuilder<MeshtasticDatabase>(
-            name = file.toString(),
-            factory = { MeshtasticDatabaseConstructor.initialize() },
-        )
-            .configureCommon()
-            .setDriver(BundledSQLiteDriver())
-            .build()
+    private fun open(file: Path): MeshtasticDatabase = Room.databaseBuilder<MeshtasticDatabase>(
+        name = file.toString(),
+        factory = { MeshtasticDatabaseConstructor.initialize() },
+    )
+        .configureCommon()
+        .setDriver(BundledSQLiteDriver())
+        .build()
 
     private fun openAndQuery(file: Path) {
         val db = open(file)
@@ -86,8 +85,7 @@ class MigrationFallbackJvmTest {
         val file = dir / "downgraded.db"
         seedRowsAndStampVersion(file, rows = 3, version = NEWER_BUILD_VERSION)
 
-        val failure =
-            assertFailsWith<IllegalStateException> { openAndQuery(file) }
+        val failure = assertFailsWith<IllegalStateException> { openAndQuery(file) }
 
         assertTrue("migration" in failure.message.orEmpty().lowercase(), failure.message)
         assertEquals(3, countRows(file, "metadata"))
