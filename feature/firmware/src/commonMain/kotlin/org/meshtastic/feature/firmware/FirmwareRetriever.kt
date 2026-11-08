@@ -78,6 +78,10 @@ open class FirmwareRetriever(private val fileHandler: FirmwareFileHandler) {
         fileSuffix = ".uf2",
         internalFileExtension = ".uf2",
     )
+        // No UF2 digest is published, so check the image is whole before it reaches the bootloader drive.
+        ?.keptIf({ isCompleteUf2(fileHandler.readBytes(it)) }) {
+            "is truncated or malformed — refusing to flash it"
+        }
 
     /**
      * Download a pinned maintenance image (factory erase, bootloader upgrade) and verify it before returning.
@@ -154,7 +158,10 @@ open class FirmwareRetriever(private val fileHandler: FirmwareFileHandler) {
 
     /**
      * Download the ESP32 OTA firmware binary. Tries in order:
-     * 1. `.mt.json` manifest resolution (2.7.17+) — the authoritative `app0` partition image.
+     * 1. `.mt.json` manifest resolution (2.7.17+) — the authoritative `app0` partition image. When a manifest with an
+     *    `app0` entry exists, it is **terminal**: the named file must download and match the manifest's size and md5,
+     *    or the result is `null`. The heuristics below are never tried then — they would hand the OTA flow a file
+     *    nothing has verified (most often the very same file that just failed the check).
      * 2. `firmware-<target>-<version>-update.bin` — the bare app image. Preferred over the plain `.bin` because on
      *    pre-2.7.17 releases (which ship no manifest) `firmware-<target>-<version>.bin` is a *merged* image
      *    (bootloader + partition table + app); flashing that to the `app0` partition leaves it misaligned and the
@@ -174,9 +181,8 @@ open class FirmwareRetriever(private val fileHandler: FirmwareFileHandler) {
         val target = hardware.platformioTarget.ifEmpty { hardware.hwModelSlug }
 
         // ── Primary: .mt.json manifest (2.7.17+) ────────────────────────────
-        resolveFromManifest(version, target, release, hardware, onProgress)?.let {
-            return it
-        }
+        val otaEntry = fetchManifestOtaEntry(version, target, release)
+        if (otaEntry != null) return retrieveVerifiedFromManifest(otaEntry, release, hardware, onProgress)
 
         // ── Fallback 1: bare app image `-update.bin` (unambiguous OTA image when published; required for pre-2.7.17,
         //    whose plain `.bin` is a merged bootloader+app image that esp_ota_end rejects) ──
@@ -219,14 +225,13 @@ open class FirmwareRetriever(private val fileHandler: FirmwareFileHandler) {
 
     // ── Manifest resolution ──────────────────────────────────────────────────
 
+    /** The manifest's `app0` row, or `null` when there is no usable manifest (absent, malformed, or no `app0`). */
     @Suppress("ReturnCount")
-    private suspend fun resolveFromManifest(
+    private suspend fun fetchManifestOtaEntry(
         version: String,
         target: String,
         release: FirmwareRelease,
-        hardware: DeviceHardware,
-        onProgress: (Float) -> Unit,
-    ): FirmwareArtifact? {
+    ): FirmwareManifestFile? {
         val manifestUrl = "${release.artifactBaseUrl}/firmware-$target-$version.mt.json"
 
         val text = fileHandler.fetchText(manifestUrl)
@@ -248,9 +253,24 @@ open class FirmwareRetriever(private val fileHandler: FirmwareFileHandler) {
             Logger.w { "Manifest has no '$OTA_PART_NAME' entry — files: ${manifest.files.map { it.partName }}" }
             return null
         }
-
         Logger.i { "Manifest resolved OTA firmware: ${otaEntry.name} (${otaEntry.bytes} bytes, md5=${otaEntry.md5})" }
+        return otaEntry
+    }
 
+    /**
+     * Downloads the file [otaEntry] names (direct, then from the release zip) and verifies it against the manifest.
+     *
+     * A mismatch is terminal: the file is deleted and `null` returned, with no fallback. Surfacing a bad download here
+     * beats rebooting the device into OTA mode, which tears down the mesh link, only to fail device-side hash
+     * verification mid-flash. The SHA-256 the OTA flow later sends the device is computed from these local bytes, so it
+     * proves the transfer, not the download — this check is the only one that covers the download.
+     */
+    private suspend fun retrieveVerifiedFromManifest(
+        otaEntry: FirmwareManifestFile,
+        release: FirmwareRelease,
+        hardware: DeviceHardware,
+        onProgress: (Float) -> Unit,
+    ): FirmwareArtifact? {
         val artifact =
             retrieveArtifact(
                 release = release,
@@ -259,13 +279,23 @@ open class FirmwareRetriever(private val fileHandler: FirmwareFileHandler) {
                 fileSuffix = ".bin",
                 internalFileExtension = ".bin",
                 preferredFilename = otaEntry.name,
-            ) ?: return null
+            )
+        if (artifact == null) {
+            Logger.w { "Manifest file ${otaEntry.name} could not be downloaded; no unverified fallback is tried" }
+            return null
+        }
+        return artifact.keptIf({ verifyAgainstManifest(it, otaEntry) }) { "failed the manifest check — aborting" }
+    }
 
-        // Verify the download against the manifest before handing it to the OTA flow. On mismatch we return null so the
-        // caller falls back to the filename heuristics (exactly like a missing/garbage manifest) — surfacing a bad
-        // download here beats rebooting the device into OTA mode, which tears down the mesh link, only to fail
-        // device-side hash verification mid-flash.
-        return artifact.takeIf { verifyAgainstManifest(it, otaEntry) }
+    /** This artifact when [verified] accepts it; otherwise it is deleted and `null` returned, with no fallback. */
+    private suspend fun FirmwareArtifact.keptIf(
+        verified: suspend (FirmwareArtifact) -> Boolean,
+        rejection: () -> String,
+    ): FirmwareArtifact? {
+        if (verified(this)) return this
+        Logger.e { "$fileName ${rejection()}" }
+        fileHandler.deleteFile(this)
+        return null
     }
 
     /**

@@ -54,28 +54,6 @@ abstract class CommonFirmwareRetrieverTest {
 
         val TEST_HARDWARE =
             DeviceHardware(hwModelSlug = "HELTEC_V3", platformioTarget = "heltec-v3", architecture = "esp32-s3")
-
-        /** A valid .mt.json manifest with an app0 entry. */
-        val MANIFEST_JSON =
-            """
-            {
-                "files": [
-                    {
-                        "name": "firmware-heltec-v3-2.7.17.bin",
-                        "md5": "abc123",
-                        "bytes": 2097152,
-                        "part_name": "app0"
-                    },
-                    {
-                        "name": "firmware-heltec-v3-2.7.17.factory.bin",
-                        "md5": "def456",
-                        "bytes": 4194304,
-                        "part_name": "factory"
-                    }
-                ]
-            }
-            """
-                .trimIndent()
     }
 
     // -----------------------------------------------------------------------
@@ -87,11 +65,12 @@ abstract class CommonFirmwareRetrieverTest {
         val handler = FakeFirmwareFileHandler()
         val retriever = FirmwareRetriever(handler)
 
-        // Manifest is available
-        handler.textResponses["$RELEASE_BASE_URL/2.7.17/firmware-heltec-v3-2.7.17.mt.json"] = MANIFEST_JSON
-
-        // Direct download of the manifest-resolved filename succeeds
+        // Manifest is available, and the manifest-resolved file downloads intact.
+        val payload = ByteArray(1024) { (it * 3).toByte() }
+        handler.textResponses["$RELEASE_BASE_URL/2.7.17/firmware-heltec-v3-2.7.17.mt.json"] =
+            manifestFor("firmware-heltec-v3-2.7.17.bin", payload)
         handler.existingUrls.add("$RELEASE_BASE_URL/2.7.17/firmware-heltec-v3-2.7.17.bin")
+        handler.fileBytes["firmware-heltec-v3-2.7.17.bin"] = payload
 
         val result = retriever.retrieveEsp32Firmware(TEST_RELEASE, TEST_HARDWARE) {}
 
@@ -121,7 +100,7 @@ abstract class CommonFirmwareRetrieverTest {
     }
 
     @Test
-    fun `retrieveEsp32Firmware rejects manifest artifact on md5 mismatch and falls back`() = runTest {
+    fun `retrieveEsp32Firmware rejects manifest artifact on md5 mismatch without an unverified fallback`() = runTest {
         val handler = FakeFirmwareFileHandler()
         val retriever = FirmwareRetriever(handler)
 
@@ -131,22 +110,26 @@ abstract class CommonFirmwareRetrieverTest {
             """{"files":[{"name":"$name","part_name":"app0","md5":"deadbeef","bytes":4}]}"""
         handler.existingUrls.add("$RELEASE_BASE_URL/2.7.17/$name")
         handler.fileBytes[name] = byteArrayOf(0x01, 0x02, 0x03, 0x04)
-        // Heuristic fallback the rejection should land on.
+        // A heuristic file the old code fell back to without checking it against the manifest.
         handler.existingUrls.add("$RELEASE_BASE_URL/2.7.17/firmware-heltec-v3-2.7.17.bin")
 
         val result = retriever.retrieveEsp32Firmware(TEST_RELEASE, TEST_HARDWARE) {}
 
-        assertNotNull(result)
-        assertEquals("firmware-heltec-v3-2.7.17.bin", result.fileName)
+        assertNull(result, "a download that fails the manifest check must abort the update")
+        assertEquals(listOf(name), handler.deletedFiles.map { it.fileName }, "the rejected download is deleted")
+        assertTrue(
+            handler.downloadedUrls.none { it.endsWith("firmware-heltec-v3-2.7.17.bin") },
+            "no unverified fallback may be downloaded: ${handler.downloadedUrls}",
+        )
     }
 
     @Test
-    fun `retrieveEsp32Firmware rejects manifest artifact on size mismatch and falls back`() = runTest {
+    fun `retrieveEsp32Firmware rejects manifest artifact on size mismatch without an unverified fallback`() = runTest {
         val handler = FakeFirmwareFileHandler()
         val retriever = FirmwareRetriever(handler)
 
         val name = "firmware-heltec-v3-2.7.17-app0.bin"
-        // Blank md5 → only size is checked; the declared size disagrees with the download, so it must be rejected.
+        // Blank md5 → only size is checked; the declared size disagrees with the download (a truncated body).
         handler.textResponses["$RELEASE_BASE_URL/2.7.17/firmware-heltec-v3-2.7.17.mt.json"] =
             """{"files":[{"name":"$name","part_name":"app0","md5":"","bytes":9999}]}"""
         handler.existingUrls.add("$RELEASE_BASE_URL/2.7.17/$name")
@@ -155,9 +138,32 @@ abstract class CommonFirmwareRetrieverTest {
 
         val result = retriever.retrieveEsp32Firmware(TEST_RELEASE, TEST_HARDWARE) {}
 
-        assertNotNull(result)
-        assertEquals("firmware-heltec-v3-2.7.17.bin", result.fileName)
+        assertNull(result, "a truncated download must abort the update")
+        assertEquals(listOf(name), handler.deletedFiles.map { it.fileName })
+        assertTrue(handler.downloadedUrls.none { it.endsWith("firmware-heltec-v3-2.7.17.bin") })
     }
+
+    @Test
+    fun `retrieveEsp32Firmware with a manifest whose file is unavailable does not use unverified heuristics`() =
+        runTest {
+            val handler = FakeFirmwareFileHandler()
+            val retriever = FirmwareRetriever(handler)
+
+            // The manifest names a file that cannot be fetched; a differently named heuristic file exists but the
+            // manifest cannot vouch for it.
+            handler.textResponses["$RELEASE_BASE_URL/2.7.17/firmware-heltec-v3-2.7.17.mt.json"] =
+                manifestFor("firmware-heltec-v3-2.7.17-app0.bin", ByteArray(8))
+            handler.existingUrls.add("$RELEASE_BASE_URL/2.7.17/firmware-heltec-v3-2.7.17-update.bin")
+            handler.existingUrls.add("$RELEASE_BASE_URL/2.7.17/firmware-heltec-v3-2.7.17.bin")
+
+            val result = retriever.retrieveEsp32Firmware(TEST_RELEASE, TEST_HARDWARE) {}
+
+            assertNull(result)
+            assertTrue(
+                handler.downloadedUrls.none { it.endsWith("-update.bin") || it.endsWith("2.7.17.bin") },
+                "no heuristic file may be downloaded once a manifest is authoritative: ${handler.downloadedUrls}",
+            )
+        }
 
     @Test
     fun `retrieveEsp32Firmware falls back to current naming when manifest unavailable`() = runTest {
@@ -494,12 +500,67 @@ abstract class CommonFirmwareRetrieverTest {
         val release = FirmwareRelease(id = "v2.5.0", zipUrl = "https://example.com/rp2040.zip")
 
         handler.existingUrls.add("$RELEASE_BASE_URL/2.5.0/firmware-pico-2.5.0.uf2")
+        handler.fileBytes["firmware-pico-2.5.0.uf2"] = uf2Image(numBlocks = 3)
 
         val result = retriever.retrieveUsbFirmware(release, hardware) {}
 
         assertNotNull(result, "Should resolve USB firmware for RP2040")
         assertEquals("firmware-pico-2.5.0.uf2", result.fileName)
     }
+
+    @Test
+    fun `retrieveUsbFirmware rejects a uf2 missing its last blocks`() = runTest {
+        val handler = FakeFirmwareFileHandler()
+        val retriever = FirmwareRetriever(handler)
+        val hardware = DeviceHardware(hwModelSlug = "RPI_PICO", platformioTarget = "pico", architecture = "rp2040")
+        val release = FirmwareRelease(id = "v2.5.0", zipUrl = "")
+
+        handler.existingUrls.add("$RELEASE_BASE_URL/2.5.0/firmware-pico-2.5.0.uf2")
+        // Cut at a block boundary, so no Content-Length check could have caught it without a declared length.
+        handler.fileBytes["firmware-pico-2.5.0.uf2"] = uf2Image(numBlocks = 3).copyOf(2 * UF2_BLOCK_BYTES)
+
+        val result = retriever.retrieveUsbFirmware(release, hardware) {}
+
+        assertNull(result, "a truncated UF2 must never be copied to the device")
+        assertEquals(listOf("firmware-pico-2.5.0.uf2"), handler.deletedFiles.map { it.fileName })
+    }
+
+    @Test
+    fun `retrieveUsbFirmware rejects a uf2 cut mid-block`() = runTest {
+        val handler = FakeFirmwareFileHandler()
+        val retriever = FirmwareRetriever(handler)
+        val hardware = DeviceHardware(hwModelSlug = "RPI_PICO", platformioTarget = "pico", architecture = "rp2040")
+        val release = FirmwareRelease(id = "v2.5.0", zipUrl = "")
+
+        handler.existingUrls.add("$RELEASE_BASE_URL/2.5.0/firmware-pico-2.5.0.uf2")
+        handler.fileBytes["firmware-pico-2.5.0.uf2"] = uf2Image(numBlocks = 3).copyOf(2 * UF2_BLOCK_BYTES + 100)
+
+        assertNull(retriever.retrieveUsbFirmware(release, hardware) {})
+    }
+
+    /** A UF2 image of [numBlocks] well-formed blocks, each numbered `blockNo / numBlocks` as uf2conv writes them. */
+    private fun uf2Image(numBlocks: Int): ByteArray {
+        val image = ByteArray(numBlocks * UF2_BLOCK_BYTES)
+        fun putLe32(offset: Int, value: Long) {
+            for (i in 0 until 4) image[offset + i] = ((value shr (8 * i)) and 0xFF).toByte()
+        }
+        repeat(numBlocks) { block ->
+            val base = block * UF2_BLOCK_BYTES
+            putLe32(base, 0x0A324655L) // magicStart0
+            putLe32(base + 4, 0x9E5D5157L) // magicStart1
+            putLe32(base + UF2_TARGET_ADDR_OFFSET, 0x10000000L + block * 256L)
+            putLe32(base + 16, 256L) // payloadSize
+            putLe32(base + 20, block.toLong()) // blockNo
+            putLe32(base + 24, numBlocks.toLong()) // numBlocks
+            putLe32(base + 508, 0x0AB16F30L) // magicEnd
+        }
+        return image
+    }
+
+    /** A one-entry `.mt.json` whose app0 row names [name] with [payload]'s real size and md5. */
+    private fun manifestFor(name: String, payload: ByteArray): String =
+        """{"files":[{"name":"$name","part_name":"app0","md5":"${FirmwareHashUtil.calculateMd5Hex(payload)}",""" +
+            """"bytes":${payload.size}}]}"""
 
     // -----------------------------------------------------------------------
     // Pinned maintenance images (factory erase / bootloader upgrade)
