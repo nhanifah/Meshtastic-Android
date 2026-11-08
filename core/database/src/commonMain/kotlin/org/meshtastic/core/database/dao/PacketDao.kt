@@ -812,6 +812,13 @@ interface PacketDao {
     /** Insert a packet copied from another DB. Pass uuid = 0 so a fresh auto-generated id is assigned. */
     @Insert suspend fun insertPacketForMerge(packet: Packet)
 
+    /** One keyset page of packets after [afterUuid] in uuid order, so a merge never holds the whole table in memory. */
+    @Query("SELECT * FROM packet WHERE uuid > :afterUuid ORDER BY uuid LIMIT :limit")
+    suspend fun getPacketsPageForMerge(afterUuid: Long, limit: Int): List<Packet>
+
+    /** Batch form of [insertPacketForMerge]; every packet must carry uuid = 0. */
+    @Insert suspend fun insertPacketsForMerge(packets: List<Packet>)
+
     @Query("SELECT * FROM reactions")
     suspend fun getAllReactionsSnapshot(): List<ReactionEntity>
 

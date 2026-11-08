@@ -41,6 +41,12 @@ internal class StaleAssociationException : Exception("Transport session no longe
 object DatabaseMerger {
 
     /**
+     * Rows read from [source] per keyset page for the blob-heavy tables (packets, logs). Bounds merge heap to one page
+     * instead of the whole history; each page is inserted as one batch into the destination transaction.
+     */
+    internal const val MERGE_PAGE_SIZE: Int = 500
+
+    /**
      * Folds [source] into [dest], skipping the work if [sourceName] was already merged into [dest]. [sourceName] is the
      * source database's file name — the stable key under which the merge is recorded (see [MergeMarkerEntity]).
      *
@@ -60,7 +66,9 @@ object DatabaseMerger {
         // crash after commit but before associateDevice persisted the address alias) the marker is already
         // present and the whole merge is skipped, so the fresh-id packet/discovery re-inserts — which are
         // NOT idempotent on their own — can never duplicate. Reads from `source` use its own connection
-        // pool and don't participate in this transaction.
+        // pool and don't participate in this transaction. That atomicity is why the transaction is not split:
+        // memory is bounded instead by reading packets and logs in keyset pages of MERGE_PAGE_SIZE, so the
+        // transaction's size lives in SQLite's WAL on disk, never in the heap (DB-03).
         var packets = 0
         var skipped = false
         dest.useWriterConnection { transactor ->
@@ -105,10 +113,18 @@ object DatabaseMerger {
      * fresh id and avoid collisions; rebuild the FTS index once at the end so copied messages are searchable.
      */
     private suspend fun mergePackets(source: MeshtasticDatabase, dest: MeshtasticDatabase): Int {
-        val packets = source.packetDao().getAllPacketsSnapshot()
-        packets.forEach { dest.packetDao().insertPacketForMerge(it.copy(uuid = 0L)) }
-        if (packets.isNotEmpty()) dest.packetDao().rebuildFtsIndex()
-        return packets.size
+        var copied = 0
+        var afterUuid = Long.MIN_VALUE
+        while (true) {
+            val page = source.packetDao().getPacketsPageForMerge(afterUuid, MERGE_PAGE_SIZE)
+            if (page.isEmpty()) break
+            dest.packetDao().insertPacketsForMerge(page.map { it.copy(uuid = 0L) })
+            copied += page.size
+            afterUuid = page.last().uuid
+            if (page.size < MERGE_PAGE_SIZE) break
+        }
+        if (copied > 0) dest.packetDao().rebuildFtsIndex()
+        return copied
     }
 
     /** Composite PK (myNodeNum, reply_id, user_id, emoji) makes IGNORE a natural dedupe. */
@@ -181,7 +197,13 @@ object DatabaseMerger {
      * merging it is what actually unifies "metrics/telemetry/positions". uuid is a unique string, so IGNORE is safe.
      */
     private suspend fun mergeLogs(source: MeshtasticDatabase, dest: MeshtasticDatabase) {
-        dest.meshLogDao().insertIgnore(source.meshLogDao().getAllLogsSnapshot())
+        val sourceLogs = source.meshLogDao()
+        var page = sourceLogs.getFirstLogsPageForMerge(MERGE_PAGE_SIZE)
+        while (page.isNotEmpty()) {
+            dest.meshLogDao().insertIgnore(page)
+            if (page.size < MERGE_PAGE_SIZE) break
+            page = sourceLogs.getLogsPageForMerge(page.last().uuid, MERGE_PAGE_SIZE)
+        }
     }
 
     /**
