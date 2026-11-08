@@ -17,8 +17,14 @@
 package org.meshtastic.feature.map.terrain
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlin.random.Random
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 sealed interface TerrainDownloadState {
     data class InProgress(val completed: Int, val total: Int) : TerrainDownloadState
@@ -32,7 +38,7 @@ enum class TerrainDownloadFailure {
     /** More tiles than [TerrainRegionExtractor.MAX_TILES] — likely too large an area or too deep a zoom. */
     TILE_LIMIT_EXCEEDED,
 
-    /** A network or disk failure partway through; nothing partial is kept. */
+    /** A network or disk failure partway through, after per-tile retries; nothing partial is kept. */
     IO_ERROR,
 }
 
@@ -44,10 +50,16 @@ enum class TerrainDownloadFailure {
  *
  * This module owns nothing about how a terrain download relates to a base map region (shared storage budget, region
  * lifecycle, "delete the terrain without touching the basemap") — that's the caller's integration concern, same
- * separation as [TerrainTileStore] only knowing about the directory it's handed.
+ * separation as [TerrainTileStore] only knowing about the directory it's handed. A caller replacing a region it already
+ * has should hand this a *staging* store and swap it in on [TerrainDownloadState.Complete]: on failure or cancellation
+ * this deletes everything in [store].
+ *
+ * Each tile gets [TILE_ATTEMPTS] tries with jittered exponential backoff from [retryBaseDelay], so one dropped range
+ * request on a weak link doesn't throw away the whole region; cancellation is checked before every tile.
  */
 class TerrainRegionExtractor(
     private val store: TerrainTileStore,
+    private val retryBaseDelay: Duration = TILE_RETRY_BASE_DELAY,
     private val openArchive: (pmtilesUrl: String) -> TileArchive = ::remoteArchive,
 ) {
 
@@ -133,7 +145,9 @@ class TerrainRegionExtractor(
         var stored = 0L
         openArchive(pmtilesUrl).use { archive ->
             for (tile in tiles) {
-                archive.fetchTile(tile.zoom, tile.x, tile.y)?.let { bytes ->
+                // The fetch itself blocks, so this is the only place a cancelled download can stop between tiles.
+                currentCoroutineContext().ensureActive()
+                fetchWithRetry(archive, tile)?.let { bytes ->
                     store.writeTile(source, tile, bytes)
                     stored++
                 }
@@ -146,10 +160,39 @@ class TerrainRegionExtractor(
         return FetchResult(processed, stored)
     }
 
+    /**
+     * [TileArchive.fetchTile] with up to [TILE_ATTEMPTS] tries. A failure is retried after a jittered, doubling delay
+     * starting at [retryBaseDelay] (capped at [TILE_RETRY_MAX_DELAY]); the last failure propagates. Only [Exception]s
+     * are retried — an `Error` such as OOM is not a transient network condition.
+     */
+    @Suppress("TooGenericExceptionCaught") // the archive's I/O surface is unchecked; every failure is retried alike
+    private suspend fun fetchWithRetry(archive: TileArchive, tile: TileIndex): ByteArray? {
+        var backoff = retryBaseDelay
+        repeat(TILE_ATTEMPTS - 1) {
+            try {
+                return archive.fetchTile(tile.zoom, tile.x, tile.y)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                delay(backoff + (backoff * Random.nextDouble(0.0, RETRY_JITTER)))
+                backoff = (backoff * 2).coerceAtMost(TILE_RETRY_MAX_DELAY)
+            }
+        }
+        return archive.fetchTile(tile.zoom, tile.x, tile.y)
+    }
+
     companion object {
         /** See the base offline layer's own extractor for why this is far below iOS's 600k-tile-scale caps. */
         const val MAX_TILES = 3_000
         private const val PROGRESS_STRIDE = 10
+
+        /** Tries per tile, the first included. */
+        const val TILE_ATTEMPTS = 3
+
+        /** First retry delay; doubles per retry, plus up to [RETRY_JITTER] of itself at random. */
+        val TILE_RETRY_BASE_DELAY: Duration = 500.milliseconds
+        private val TILE_RETRY_MAX_DELAY: Duration = 4_000.milliseconds
+        private const val RETRY_JITTER = 0.5
 
         private fun remoteArchive(pmtilesUrl: String): TileArchive {
             val fetcher = TerrainTileFetcher(pmtilesUrl)

@@ -16,8 +16,11 @@
  */
 package org.meshtastic.feature.map.terrain
 
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.last
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import okio.IOException
 import okio.Path.Companion.toPath
 import okio.fakefilesystem.FakeFileSystem
 import kotlin.test.Test
@@ -65,5 +68,67 @@ class TerrainRegionExtractorTest {
         assertIs<TerrainDownloadState.Complete>(result)
         assertEquals(true, result.hasRegionalDetail)
         assertTrue(store.hasTile(TerrainSource.REGIONAL, TerrainTileMath.tileAt(regionalZoom, 47.605, -122.395)))
+    }
+
+    // -----------------------------------------------------------------------
+    // MF-03: per-tile retry and per-tile cancellation
+    // -----------------------------------------------------------------------
+
+    /** Counts fetches; throws an IOException for the first [failuresPerTile] attempts at each tile. */
+    private class FlakyArchive(private val failuresPerTile: Int, private val onFetch: (Int) -> Unit = {}) :
+        TerrainRegionExtractor.TileArchive {
+        private val attempts = mutableMapOf<Triple<Int, Int, Int>, Int>()
+        var fetches = 0
+            private set
+
+        override fun fetchTile(zoom: Int, x: Int, y: Int): ByteArray? {
+            fetches++
+            onFetch(fetches)
+            val key = Triple(zoom, x, y)
+            val attempt = (attempts[key] ?: 0) + 1
+            attempts[key] = attempt
+            if (attempt <= failuresPerTile) throw IOException("transient failure $attempt for $key")
+            return byteArrayOf(1)
+        }
+
+        override fun close() = Unit
+    }
+
+    @Test
+    fun `a tile that fails transiently is retried and the download completes`() = runTest {
+        val archive = FlakyArchive(failuresPerTile = 1)
+        val result = TerrainRegionExtractor(store) { archive }.download(seattle, globalZoom).last()
+
+        assertIs<TerrainDownloadState.Complete>(result)
+        assertTrue(result.tileCount > 0)
+    }
+
+    @Test
+    fun `a tile that keeps failing ends the download as an IO error after bounded retries`() = runTest {
+        val archive = FlakyArchive(failuresPerTile = Int.MAX_VALUE)
+        val result = TerrainRegionExtractor(store) { archive }.download(seattle, globalZoom).last()
+
+        assertIs<TerrainDownloadState.Failed>(result)
+        assertEquals(TerrainDownloadFailure.IO_ERROR, result.reason)
+        assertTrue(archive.fetches in 2..MAX_EXPECTED_ATTEMPTS, "retried, but boundedly: ${archive.fetches} fetches")
+    }
+
+    @Test
+    fun `cancellation is honoured at the next tile not the next progress update`() = runTest {
+        lateinit var job: Job
+        val archive = FlakyArchive(failuresPerTile = 0) { fetch -> if (fetch == CANCEL_AT_FETCH) job.cancel() }
+        job = launch { TerrainRegionExtractor(store) { archive }.download(seattle, globalZoom).collect {} }
+        job.join()
+
+        assertEquals(CANCEL_AT_FETCH, archive.fetches)
+    }
+
+    private val globalZoom = MapterhornEndpoints.GLOBAL_MAX_ZOOM
+
+    private companion object {
+        /** Below the extractor's progress stride (10), so only a per-tile check can stop here. */
+        const val CANCEL_AT_FETCH = 3
+
+        const val MAX_EXPECTED_ATTEMPTS = 5
     }
 }

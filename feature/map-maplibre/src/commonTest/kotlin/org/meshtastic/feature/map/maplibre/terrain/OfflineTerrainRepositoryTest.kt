@@ -16,20 +16,29 @@
  */
 package org.meshtastic.feature.map.maplibre.terrain
 
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import okio.IOException
 import okio.Path.Companion.toPath
 import okio.fakefilesystem.FakeFileSystem
 import org.meshtastic.feature.map.terrain.GeoBounds
+import org.meshtastic.feature.map.terrain.TerrainDownloadState
+import org.meshtastic.feature.map.terrain.TerrainRegionExtractor
 import org.meshtastic.feature.map.terrain.TerrainSource
 import org.meshtastic.feature.map.terrain.TerrainTileStore
 import org.meshtastic.feature.map.terrain.TileIndex
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 
 class OfflineTerrainRepositoryTest {
 
@@ -168,6 +177,127 @@ class OfflineTerrainRepositoryTest {
             "file:///data/My%20Terrain%20%231%20100%25/dir/tiles/global/{z}/{x}/{y}.webp",
             repository.tileUrlTemplate(TerrainSource.GLOBAL),
         )
+    }
+
+    // -----------------------------------------------------------------------
+    // MF-03: a failed or cancelled re-download must leave the previous region intact
+    // -----------------------------------------------------------------------
+
+    /** Global tiers z0..12 over [tinyBounds]: enough tiles (>10) for at least one InProgress emission. */
+    private val reDownloadZoom = 12
+
+    /** Serves one byte per tile; throws an IOException on every fetch from the [failAt]th tile onwards. */
+    private class ScriptedArchive(private val failAt: Int = Int.MAX_VALUE, private val payload: Byte = 1) :
+        TerrainRegionExtractor.TileArchive {
+        var fetches = 0
+            private set
+
+        override fun fetchTile(zoom: Int, x: Int, y: Int): ByteArray? {
+            fetches++
+            if (fetches >= failAt) throw IOException("injected failure at fetch $fetches")
+            return byteArrayOf(payload)
+        }
+
+        override fun close() = Unit
+    }
+
+    private fun repositoryWith(archive: () -> TerrainRegionExtractor.TileArchive) =
+        OfflineTerrainRepository(fileSystem, baseDir) { store ->
+            TerrainRegionExtractor(store, retryBaseDelay = Duration.ZERO) { archive() }
+        }
+
+    private suspend fun downloadInitialRegion(): OfflineTerrainRegion {
+        val repository = repositoryWith { ScriptedArchive(payload = 7) }
+        val last = repository.download(tinyBounds, reDownloadZoom).last()
+        assertIs<TerrainDownloadState.Complete>(last)
+        return assertNotNull(repository.region.value)
+    }
+
+    private val sampleTile = TileIndex(0, 0, 0)
+
+    @Test
+    fun `a re-download that fails partway keeps the previous region and its tiles`() = runTest {
+        val previous = downloadInitialRegion()
+
+        val repository = repositoryWith { ScriptedArchive(failAt = 5, payload = 9) }
+        repository.refresh()
+        val last = repository.download(tinyBounds, reDownloadZoom).last()
+
+        assertIs<TerrainDownloadState.Failed>(last)
+        assertEquals(previous, repository.region.value, "the previous region must still be reported")
+        assertTrue(fileSystem.exists(baseDir / "manifest.json"), "the previous manifest must survive")
+        assertContentEquals(byteArrayOf(7), repository.tileStore.readTile(TerrainSource.GLOBAL, sampleTile))
+
+        // And it survives a reload from disk, not just in memory.
+        val reloaded = repositoryWith { ScriptedArchive() }
+        reloaded.refresh()
+        assertEquals(previous, reloaded.region.value)
+        assertContentEquals(byteArrayOf(7), reloaded.tileStore.readTile(TerrainSource.GLOBAL, sampleTile))
+    }
+
+    @Test
+    fun `a re-download cancelled partway keeps the previous region and its tiles`() = runTest {
+        val previous = downloadInitialRegion()
+
+        val repository = repositoryWith { ScriptedArchive(payload = 9) }
+        repository.refresh()
+        // first {} cancels the download as soon as the first progress update arrives.
+        repository.download(tinyBounds, reDownloadZoom).first { it is TerrainDownloadState.InProgress }
+
+        assertEquals(previous, repository.region.value)
+        assertContentEquals(byteArrayOf(7), repository.tileStore.readTile(TerrainSource.GLOBAL, sampleTile))
+        val reloaded = repositoryWith { ScriptedArchive() }
+        reloaded.refresh()
+        assertEquals(previous, reloaded.region.value)
+    }
+
+    @Test
+    fun `a successful re-download replaces the previous tiles and leaves no staging behind`() = runTest {
+        downloadInitialRegion()
+
+        val repository = repositoryWith { ScriptedArchive(payload = 9) }
+        repository.refresh()
+        val last = repository.download(tinyBounds, reDownloadZoom).last()
+
+        assertIs<TerrainDownloadState.Complete>(last)
+        assertContentEquals(byteArrayOf(9), repository.tileStore.readTile(TerrainSource.GLOBAL, sampleTile))
+        assertEquals(listOf(baseDir / "manifest.json", baseDir / "tiles"), fileSystem.list(baseDir).sorted())
+    }
+
+    @Test
+    fun `a swap interrupted after the live tiles were retired is rolled back on load`() = runTest {
+        val previous = downloadInitialRegion()
+        // Process death between "live tiles -> retired" and "staging -> live".
+        fileSystem.atomicMove(baseDir / "tiles", baseDir / "tiles.retired")
+        TerrainTileStore(fileSystem, baseDir / "tiles.staging")
+            .writeTile(TerrainSource.GLOBAL, sampleTile, byteArrayOf(9))
+        fileSystem.write(baseDir / "manifest.json.pending") {
+            writeUtf8(Json.encodeToString(previous.copy(maxZoom = 3)))
+        }
+
+        val reloaded = repositoryWith { ScriptedArchive() }
+        reloaded.refresh()
+
+        assertEquals(previous, reloaded.region.value)
+        assertContentEquals(byteArrayOf(7), reloaded.tileStore.readTile(TerrainSource.GLOBAL, sampleTile))
+        assertEquals(listOf(baseDir / "manifest.json", baseDir / "tiles"), fileSystem.list(baseDir).sorted())
+    }
+
+    @Test
+    fun `a swap interrupted after the new tiles went live is committed on load`() = runTest {
+        val previous = downloadInitialRegion()
+        val next = previous.copy(maxZoom = 3)
+        // Process death between "staging -> live" and "pending manifest -> manifest".
+        fileSystem.atomicMove(baseDir / "tiles", baseDir / "tiles.retired")
+        TerrainTileStore(fileSystem, baseDir / "tiles").writeTile(TerrainSource.GLOBAL, sampleTile, byteArrayOf(9))
+        fileSystem.write(baseDir / "manifest.json.pending") { writeUtf8(Json.encodeToString(next)) }
+
+        val reloaded = repositoryWith { ScriptedArchive() }
+        reloaded.refresh()
+
+        assertEquals(next, reloaded.region.value)
+        assertContentEquals(byteArrayOf(9), reloaded.tileStore.readTile(TerrainSource.GLOBAL, sampleTile))
+        assertEquals(listOf(baseDir / "manifest.json", baseDir / "tiles"), fileSystem.list(baseDir).sorted())
     }
 
     private fun writeManifestDirectly(region: OfflineTerrainRegion) {
