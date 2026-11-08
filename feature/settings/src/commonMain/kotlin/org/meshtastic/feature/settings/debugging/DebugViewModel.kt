@@ -28,7 +28,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.withContext
 import org.koin.core.annotation.KoinViewModel
@@ -285,10 +284,28 @@ class DebugViewModel(
         _loggingEnabled.value = enabled
     }
 
+    /**
+     * Every stored log, oldest first, read through the paged [MeshLogRepository.readAllLogsInReceiveOrder] instead of
+     * one unbounded query. Still materializes the result; prefer [exportLogsTo], which never holds more than one row.
+     */
     suspend fun loadLogsForExport(): ImmutableList<UiMeshLog> = withContext(ioDispatcher) {
-        val unbounded = meshLogRepository.getAllLogsUnbounded().first()
-        val logs = if (unbounded.isEmpty()) meshLogRepository.getAllLogs().first() else unbounded
-        toUiState(logs)
+        val nodeList = nodeRepository.nodeDBbyNum.value.values.toList()
+        val myNodeNum = nodeRepository.myNodeInfo.value?.myNodeNum
+        val logs = mutableListOf<UiMeshLog>()
+        meshLogRepository.readAllLogsInReceiveOrder().collect { logs += it.toUiMeshLog(nodeList, myNodeNum) }
+        logs.toImmutableList()
+    }
+
+    /**
+     * Streams every stored log into [out], oldest first, one row at a time (DB-10): the repository pages the table and
+     * each row is formatted and appended before the next is read, so the export's heap use does not grow with the log.
+     */
+    suspend fun exportLogsTo(out: Appendable) = withContext(ioDispatcher) {
+        val nodeList = nodeRepository.nodeDBbyNum.value.values.toList()
+        val myNodeNum = nodeRepository.myNodeInfo.value?.myNodeNum
+        meshLogRepository.readAllLogsInReceiveOrder().collect { log ->
+            formatLogsTo(out, listOf(log.toUiMeshLog(nodeList, myNodeNum)))
+        }
     }
 
     init {
@@ -316,18 +333,16 @@ class DebugViewModel(
         // re-decode thrash described above.
         val nodeList = nodeRepository.nodeDBbyNum.value.values.toList()
         val myNodeNum = nodeRepository.myNodeInfo.value?.myNodeNum
-        return databaseLogs
-            .map {
-                UiMeshLog(
-                    uuid = it.uuid,
-                    messageType = it.message_type,
-                    formattedReceivedDate = DateFormatter.formatDateTime(it.received_date),
-                    logMessage = annotateMeshLogMessage(it, nodeList, myNodeNum),
-                    decodedPayload = decodePayloadFromMeshLog(it),
-                )
-            }
-            .toImmutableList()
+        return databaseLogs.map { it.toUiMeshLog(nodeList, myNodeNum) }.toImmutableList()
     }
+
+    private fun MeshLog.toUiMeshLog(nodeList: List<Node>, myNodeNum: Int?) = UiMeshLog(
+        uuid = uuid,
+        messageType = message_type,
+        formattedReceivedDate = DateFormatter.formatDateTime(received_date),
+        logMessage = annotateMeshLogMessage(this, nodeList, myNodeNum),
+        decodedPayload = decodePayloadFromMeshLog(this),
+    )
 
     /** Transform the input [MeshLog] by enhancing the raw message with annotations. */
     private fun annotateMeshLogMessage(meshLog: MeshLog, nodeList: List<Node>, myNodeNum: Int?): String =
