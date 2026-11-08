@@ -478,17 +478,47 @@ class MessageViewModelTest {
         val testNodes = TestDataFactory.createTestNodes(3)
         nodeRepository.setNodes(testNodes)
 
-        viewModel.nodeList.test {
+        viewModel.messageNodes.test {
             // Initial value from stateIn
-            assertEquals(emptyList(), awaitItem())
-            // First actual list from repo
-            val list = awaitItem()
-            assertEquals(3, list.size)
+            assertEquals(emptyMap(), awaitItem())
+            // First actual map from repo
+            assertEquals(testNodes.map { it.num }.toSet(), awaitItem().keys)
             cancelAndIgnoreRemainingEvents()
         }
     }
 
+    @Test
+    fun testTelemetryOnlyNodeUpdatesDoNotReachTheMessageRows() = runTest(testDispatcher) {
+        val testNodes = TestDataFactory.createTestNodes(3)
+        nodeRepository.setNodes(testNodes)
+        val emissions = mutableListOf<Map<Int, org.meshtastic.core.model.Node>>()
+        // A foreground collector: advanceUntilIdle stops once only background work is left, so a backgroundScope
+        // collector can miss the last emission.
+        val collector = launch { viewModel.messageNodes.collect { emissions += it } }
+        advanceUntilIdle()
+        val settled = emissions.size
+        val first = emissions.last()
+
+        // What nearly every packet does to the node table: last heard, SNR, RSSI.
+        repeat(UPDATES) { i ->
+            nodeRepository.setNodes(testNodes.map { it.copy(lastHeard = 1_000 + i, snr = i.toFloat(), rssi = -i) })
+            advanceUntilIdle()
+        }
+        assertEquals(settled, emissions.size, "message rows got ${emissions.size - settled} node maps for telemetry")
+        testNodes.forEach { assertSame(first[it.num], emissions.last()[it.num]) }
+
+        // A rename is drawn, so it must arrive, and only the renamed node is a new instance.
+        val renamed = testNodes[0].copy(displayName = "Renamed")
+        nodeRepository.setNodes(listOf(renamed) + testNodes.drop(1))
+        advanceUntilIdle()
+        assertEquals(settled + 1, emissions.size)
+        assertEquals("Renamed", emissions.last()[renamed.num]?.displayName)
+        assertSame(first[testNodes[1].num], emissions.last()[testNodes[1].num])
+        collector.cancel()
+    }
+
     private companion object {
         val POLL_INTERVAL = 10.milliseconds
+        const val UPDATES = 10
     }
 }

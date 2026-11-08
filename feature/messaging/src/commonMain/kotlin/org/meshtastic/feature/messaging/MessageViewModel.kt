@@ -21,6 +21,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
+import kotlinx.collections.immutable.PersistentMap
+import kotlinx.collections.immutable.persistentMapOf
+import kotlinx.collections.immutable.toPersistentMap
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -36,6 +39,8 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -46,6 +51,7 @@ import org.meshtastic.core.model.ContactSettings
 import org.meshtastic.core.model.Message
 import org.meshtastic.core.model.Node
 import org.meshtastic.core.model.NodeAddress
+import org.meshtastic.core.model.effectiveLongName
 import org.meshtastic.core.repository.ActiveConversationTracker
 import org.meshtastic.core.repository.ConnectionStateProvider
 import org.meshtastic.core.repository.CustomEmojiPrefs
@@ -181,11 +187,39 @@ class MessageViewModel(
         }
     }
 
-    val ourNodeInfo = nodeRepository.ourNodeInfo
+    /**
+     * Our own node as the conversation draws it. Telemetry-only updates of it keep the previous instance (see
+     * [drawsLike]), so they do not recompose every row of our own messages.
+     */
+    val ourNodeInfo: StateFlow<Node?> =
+        nodeRepository.ourNodeInfo
+            .distinctUntilChanged { old, new -> old === new || (old != null && new != null && old.drawsLike(new)) }
+            .stateInWhileSubscribed(initialValue = nodeRepository.ourNodeInfo.value)
 
     val connectionState = connectionStateProvider.connectionState
 
-    val nodeList: StateFlow<List<Node>> = nodeRepository.getNodes().stateInWhileSubscribed(initialValue = emptyList())
+    /**
+     * Every node by number, as the message rows draw them. Emits only when a node's name, chip or ignored state changes
+     * — not on the last-heard, SNR and metrics updates nearly every packet brings (see [stableMessageNodes]). Read from
+     * the in-memory node table, so it costs no database query.
+     */
+    val messageNodes: StateFlow<Map<Int, Node>> =
+        nodeRepository.nodeDBbyNum
+            .scan(emptyMap<Int, Node>()) { previous, nodes -> stableMessageNodes(previous, nodes.values) }
+            .distinctUntilChanged { old, new -> old === new }
+            .stateInWhileSubscribed(initialValue = emptyMap())
+
+    /**
+     * `@mention` targets for the composer, most recently heard first (the order an empty query suggests). Built here,
+     * once per node-list change that alters a name or the order, instead of in composition on every node update.
+     */
+    internal val mentionCandidates: StateFlow<PersistentMap<String, MentionCandidate>> =
+        nodeRepository
+            .getNodes()
+            .map { nodes -> nodes.map { MentionCandidate(it.user.id, it.effectiveLongName, it.user.short_name) } }
+            .distinctUntilChanged()
+            .map { candidates -> candidates.associateBy { it.id }.toPersistentMap() }
+            .stateInWhileSubscribed(initialValue = persistentMapOf())
 
     val channels = radioConfigRepository.channelSetFlow.stateInWhileSubscribed(ChannelSet.Builder().build())
 

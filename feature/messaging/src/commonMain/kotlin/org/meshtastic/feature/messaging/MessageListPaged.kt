@@ -100,7 +100,8 @@ internal data class MessageListHandlers(
 )
 
 internal data class MessageListPagedState(
-    val nodes: List<Node>,
+    /** Nodes by number as the rows draw them; see [MessageViewModel.messageNodes] for why it rarely changes. */
+    val nodeMap: Map<Int, Node>,
     val ourNode: Node?,
     val messages: LazyPagingItems<Message>,
     val selectedIds: MutableState<Set<Long>>,
@@ -139,8 +140,7 @@ internal fun MessageListPaged(
     val haptics = LocalHapticFeedback.current
     val inSelectionMode by remember { derivedStateOf { state.selectedIds.value.isNotEmpty() } }
 
-    // Optimization: Pre-calculate map for O(1) lookup in list items to avoid O(N) linear search during scrolling.
-    val nodeMap = remember(state.nodes) { state.nodes.associateBy { it.num } }
+    val nodeMap = state.nodeMap
     val isDirectMessageConversation =
         remember(state.contactKey) { ContactKey(state.contactKey).addressString != NodeAddress.ID_BROADCAST }
 
@@ -159,7 +159,7 @@ internal fun MessageListPaged(
     }
 
     val reactorNames =
-        remember(state.nodes) { state.nodes.filter { it.hasDisplayName }.associate { it.user.id to it.displayName } }
+        remember(nodeMap) { nodeMap.values.filter { it.hasDisplayName }.associate { it.user.id to it.displayName } }
 
     var showReactionDialog by remember { mutableStateOf<List<Reaction>?>(null) }
     showReactionDialog?.let { reactions ->
