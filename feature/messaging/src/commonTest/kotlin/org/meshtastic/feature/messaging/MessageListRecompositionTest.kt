@@ -19,6 +19,7 @@ package org.meshtastic.feature.messaging
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -27,6 +28,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import androidx.paging.PagingData
+import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -94,35 +96,92 @@ class MessageListRecompositionTest {
 
     private class Harness(initial: Map<Int, Node>) {
         var nodeMap by mutableStateOf(initial)
+        val selectedIds = mutableStateOf(emptySet<Long>())
+
+        /** Screen state the rows do not draw (the filtered-messages count lives in the top bar). */
+        var filteredCount by mutableIntStateOf(0)
+
+        /** Anything else that recomposes the screen: a keystroke, a connection-state change. */
+        var unrelated by mutableIntStateOf(0)
+
     }
 
     private fun ComposeUiTest.setList(harness: Harness) {
         val pages = MutableStateFlow(PagingData.from(messages))
         setContent {
+            @Suppress("UNUSED_EXPRESSION")
+            harness.unrelated // read, so changing it recomposes this scope like the screen
+            val items = pages.collectAsLazyPagingItems()
             MaterialTheme {
+                // Built inline on every recomposition, as the screen does.
                 MessageListPaged(
                     modifier = Modifier.height(2_000.dp),
-                    state =
-                    MessageListPagedState(
-                        nodeMap = harness.nodeMap,
-                        ourNode = ourNode,
-                        messages = pages.collectAsLazyPagingItems(),
-                        selectedIds = mutableStateOf(emptySet()),
-                        contactKey = "0^all",
-                    ),
-                    handlers =
-                    MessageListHandlers(
-                        onUnreadChanged = { _, _ -> },
-                        onSendReaction = { _, _ -> },
-                        onClickChip = {},
-                        onDeleteMessages = {},
-                        onResendMessage = {},
-                        onReply = {},
-                    ),
+                    state = listState(harness, items),
+                    handlers = handlers(),
+                    quickEmojis = QUICK_EMOJIS.toList(),
                 )
             }
         }
         waitForIdle()
+    }
+
+    private fun listState(harness: Harness, items: LazyPagingItems<Message>) = MessageListPagedState(
+        nodeMap = harness.nodeMap,
+        ourNode = ourNode,
+        messages = items,
+        selectedIds = harness.selectedIds,
+        contactKey = "0^all",
+        filteredCount = harness.filteredCount,
+    )
+
+    private fun handlers() = MessageListHandlers(
+        onUnreadChanged = { _, _ -> },
+        onSendReaction = { _, _ -> },
+        onClickChip = {},
+        onDeleteMessages = {},
+        onResendMessage = {},
+        onReply = {},
+    )
+
+    /** Runs [change] and returns how many rows recomposed because of it. */
+    private fun ComposeUiTest.rowRecompositions(lookups: Lookups, change: () -> Unit): Int {
+        waitForIdle()
+        lookups.count = 0
+        change()
+        waitForIdle()
+        return lookups.count
+    }
+
+    @Test
+    fun screenStateTheRowsDoNotDrawDoesNotRecomposeThem() = runComposeUiTest {
+        val lookups = Lookups()
+        val harness = Harness(CountingNodeMap(nodes.associateBy { it.num }, lookups))
+        setList(harness)
+
+        // Equal state and handler objects (data classes, memoized lambdas) let the list skip: a guard, not a fix.
+        val screenRecompositions = rowRecompositions(lookups) { repeat(UPDATES) { harness.unrelated++ } }
+        val undrawnStateChange = rowRecompositions(lookups) { harness.filteredCount++ }
+
+        println(
+            "MessageListRecompositionTest: $UPDATES screen recompositions -> row recompositions " +
+                "$screenRecompositions; filteredCount change -> $undrawnStateChange",
+        )
+        assertEquals(0, screenRecompositions)
+        assertEquals(0, undrawnStateChange, "a state field no row draws recomposed $undrawnStateChange rows")
+    }
+
+    @Test
+    fun selectingAMessageRecomposesOnlyThatRow() = runComposeUiTest {
+        val lookups = Lookups()
+        val harness = Harness(CountingNodeMap(nodes.associateBy { it.num }, lookups))
+        setList(harness)
+
+        // Entering selection mode changes every row (they all become selectable), so start from inside it.
+        harness.selectedIds.value = setOf(1L)
+        val selectSecond = rowRecompositions(lookups) { harness.selectedIds.value = setOf(1L, 2L) }
+
+        println("MessageListRecompositionTest: select a 2nd message -> row recompositions $selectSecond")
+        assertEquals(1, selectSecond, "selecting one message recomposed $selectSecond rows")
     }
 
     /** What nearly every packet does to a node: a new last-heard time and signal reading. */
@@ -168,5 +227,6 @@ class MessageListRecompositionTest {
         const val MESSAGES = 6L
         const val UPDATES = 10
         const val OUR_NUM = 99
+        val QUICK_EMOJIS = listOf("👍", "👎", "😂", "🔥", "❤️", "😮")
     }
 }
