@@ -108,18 +108,19 @@ class DatabaseManagerUnopenableDatabaseJvmTest {
         assertEquals(SEEDED_ROWS.toLong(), countRows(backup, "metadata"))
         assertEquals(NEWER_BUILD_VERSION.toLong(), userVersion(backup))
         assertTrue(
-            FileSystem.SYSTEM.list(persistentDir).none { DatabaseManager.isDatabaseFileName(it.name) && ".bak-" in it.name },
+            FileSystem.SYSTEM.list(persistentDir).none {
+                DatabaseManager.isDatabaseFileName(it.name) && ".bak-" in it.name
+            },
             "a backup must never be listed as a device database",
         )
     }
 
-    private suspend fun MeshtasticDatabase.metadataCount(): Long =
-        useReaderConnection { connection ->
-            connection.usePrepared("SELECT count(*) FROM metadata") {
-                it.step()
-                it.getLong(0)
-            }
+    private suspend fun MeshtasticDatabase.metadataCount(): Long = useReaderConnection { connection ->
+        connection.usePrepared("SELECT count(*) FROM metadata") {
+            it.step()
+            it.getLong(0)
         }
+    }
 
     private fun countRows(file: Path, table: String): Long =
         BundledSQLiteDriver().open(file.toString()).use { connection ->

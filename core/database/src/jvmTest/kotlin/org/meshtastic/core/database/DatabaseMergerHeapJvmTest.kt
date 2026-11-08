@@ -87,9 +87,10 @@ class DatabaseMergerHeapJvmTest {
         val process = ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log).start()
         val finished = process.waitFor(CHILD_TIMEOUT_MINUTES, TimeUnit.MINUTES)
         if (!finished) process.destroyForcibly().waitFor()
-        val output = log.readLines().filter {
-            "peakHeapMiB" in it || "OutOfMemoryError" in it || "Exception" in it
-        }
+        val output =
+            log.readLines().filter {
+                "peakHeapMiB" in it || "OutOfMemoryError" in it || "Exception" in it
+            }
         return ChildResult(if (finished) process.exitValue() else -1, output.take(OUTPUT_LINES).joinToString(" | "))
     }
 

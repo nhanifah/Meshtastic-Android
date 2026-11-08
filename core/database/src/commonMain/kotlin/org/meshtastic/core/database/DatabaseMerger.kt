@@ -115,14 +115,14 @@ object DatabaseMerger {
     private suspend fun mergePackets(source: MeshtasticDatabase, dest: MeshtasticDatabase): Int {
         var copied = 0
         var afterUuid = Long.MIN_VALUE
-        while (true) {
+        do {
             val page = source.packetDao().getPacketsPageForMerge(afterUuid, MERGE_PAGE_SIZE)
-            if (page.isEmpty()) break
-            dest.packetDao().insertPacketsForMerge(page.map { it.copy(uuid = 0L) })
-            copied += page.size
-            afterUuid = page.last().uuid
-            if (page.size < MERGE_PAGE_SIZE) break
-        }
+            if (page.isNotEmpty()) {
+                dest.packetDao().insertPacketsForMerge(page.map { it.copy(uuid = 0L) })
+                copied += page.size
+                afterUuid = page.last().uuid
+            }
+        } while (page.size == MERGE_PAGE_SIZE)
         if (copied > 0) dest.packetDao().rebuildFtsIndex()
         return copied
     }

@@ -590,7 +590,11 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
         if (isDbCorruptException(failure)) {
             val asideSuffix = "$CORRUPT_ASIDE_MARKER$nowMillis"
             withContext(dispatchers.io) { moveDatabaseFilesAside(dbName, asideSuffix) }
-            Exceptions.report(failure, "database-corrupt", "Moved a corrupt device database aside and started a new one")
+            Exceptions.report(
+                failure,
+                "database-corrupt",
+                "Moved a corrupt device database aside and started a new one",
+            )
         } else {
             withContext(dispatchers.io) { moveDatabaseFilesToBackup(dbName, "$BACKUP_ASIDE_MARKER$nowMillis") }
             Exceptions.report(
@@ -1962,7 +1966,9 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
         /** Suffix of the [markCorruptForNextOpen] marker; it carries [CORRUPT_ASIDE_MARKER] so listings skip it. */
         private const val CORRUPT_PENDING_SUFFIX = "${CORRUPT_ASIDE_MARKER}pending"
 
-        /** Infix of an intact database this build cannot open, kept as a backup; such files are never device databases. */
+        /**
+         * Infix of an intact database this build cannot open, kept as a backup; such files are never device databases.
+         */
         private const val BACKUP_ASIDE_MARKER = ".bak-"
 
         /** Room's message when no migration path reaches this build's schema, which includes every downgrade. */
@@ -2067,9 +2073,9 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
 
     /**
      * Visits each inactive device database under [mutex], one at a time, so no switch, eviction, merge or retirement
-     * can open, move or delete it while [block] runs; the lock is released between databases. Open pools are reused;
-     * a file without one gets a pool for the call, closed afterwards. Detached and retired databases are skipped, and
-     * a database whose open or [block] fails is logged and skipped (an unopenable one is left for its next switch).
+     * can open, move or delete it while [block] runs; the lock is released between databases. Open pools are reused; a
+     * file without one gets a pool for the call, closed afterwards. Detached and retired databases are skipped, and a
+     * database whose open or [block] fails is logged and skipped (an unopenable one is left for its next switch).
      */
     @Suppress("TooGenericExceptionCaught")
     override suspend fun forEachInactiveDeviceDb(block: suspend (MeshtasticDatabase) -> Unit) = withManagerOperation {

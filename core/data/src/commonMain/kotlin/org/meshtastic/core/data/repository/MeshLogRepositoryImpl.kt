@@ -203,8 +203,8 @@ open class MeshLogRepositoryImpl(
      * Persists a new log entry to the database if logging is enabled in preferences.
      *
      * Reads the persisted setting, not [MeshLogPrefs.loggingEnabled]: that StateFlow holds its default (`true`) until
-     * the store's first read completes, so a packet arriving during startup would be logged — position included —
-     * after the user turned logging off. Once loaded, DataStore serves this read from memory.
+     * the store's first read completes, so a packet arriving during startup would be logged — position included — after
+     * the user turned logging off. Once loaded, DataStore serves this read from memory.
      */
     override suspend fun insert(log: MeshLog) = withContext(dispatchers.io) {
         if (!meshLogPrefs.awaitCleanupPolicy().loggingEnabled) return@withContext

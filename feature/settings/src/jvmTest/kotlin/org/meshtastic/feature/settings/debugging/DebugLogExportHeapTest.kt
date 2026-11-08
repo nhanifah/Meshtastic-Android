@@ -41,7 +41,8 @@ import kotlin.test.assertTrue
 
 /**
  * Exporting the debug log must not hold the whole log in memory (DB-10). [LOG_ROWS] rows are generated lazily, so the
- * only thing that can grow the heap is the export itself; retained heap is sampled after a GC every [SAMPLE_EVERY] rows.
+ * only thing that can grow the heap is the export itself; retained heap is sampled after a GC every [SAMPLE_EVERY]
+ * rows.
  */
 class DebugLogExportHeapTest {
     private val dispatchers = CoroutineDispatchers(Dispatchers.Default, Dispatchers.Default, Dispatchers.Default)

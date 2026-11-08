@@ -57,7 +57,8 @@ import kotlin.uuid.Uuid
  */
 class MeshLogRetentionAllDatabasesTest {
     // Real dispatchers: Room runs DAO calls on its own threads, which a virtual-time withDb deadline cannot wait for.
-    private val dispatchers = CoroutineDispatchers(main = Dispatchers.IO, io = Dispatchers.IO, default = Dispatchers.Default)
+    private val dispatchers =
+        CoroutineDispatchers(main = Dispatchers.IO, io = Dispatchers.IO, default = Dispatchers.Default)
     private lateinit var tmpDir: Path
     private lateinit var dataStoreScope: CoroutineScope
     private lateinit var datastore: DatabaseDataStore
@@ -140,10 +141,8 @@ class MeshLogRetentionAllDatabasesTest {
 
         override fun databaseFileFor(dbName: String): Path = dir / "$dbName.db"
 
-        override fun listExistingDbNames(): List<String> = FileSystem.SYSTEM.list(dir)
-            .map { it.name }
-            .filter { it.endsWith(".db") }
-            .map { it.removeSuffix(".db") }
+        override fun listExistingDbNames(): List<String> =
+            FileSystem.SYSTEM.list(dir).map { it.name }.filter { it.endsWith(".db") }.map { it.removeSuffix(".db") }
 
         override fun createPoolLane(): CoroutineDispatcher = testDispatchers.io
 
