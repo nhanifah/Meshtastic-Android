@@ -68,6 +68,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -433,7 +434,7 @@ class MessageViewModelTest {
                 pagerBuilds++
                 flowOf(PagingData.empty())
             }
-        backgroundScope.launch { viewModel.getMessagesFromPaged(contact).collect {} }
+        backgroundScope.launch { viewModel.pagedMessages.collect {} }
         advanceUntilIdle()
         assertEquals(1, pagerBuilds)
 
@@ -449,6 +450,27 @@ class MessageViewModelTest {
         contactSettingsFlow.value = mapOf(contact to ContactSettings(contactKey = contact, filteringDisabled = true))
         advanceUntilIdle()
         assertEquals(2, pagerBuilds)
+    }
+
+    @Test
+    fun testPagedMessagesFollowTheSelectedContactWithoutBeingWrittenOnRead() = runTest(testDispatcher) {
+        val requested = mutableListOf<String>()
+        every { packetRepository.getMessagesFromPaged(any<String>(), any<Boolean>(), any()) } calls
+            {
+                requested += it.args[0] as String
+                flowOf(PagingData.empty())
+            }
+        // One property, not a getter that takes the key: reading it during composition writes nothing.
+        assertSame(viewModel.pagedMessages, viewModel.pagedMessages)
+        backgroundScope.launch { viewModel.pagedMessages.collect {} }
+        advanceUntilIdle()
+        assertEquals(listOf("0!12345678"), requested)
+
+        viewModel.setContactKey("1!abcdef01")
+        advanceUntilIdle()
+        viewModel.setContactKey("1!abcdef01")
+        advanceUntilIdle()
+        assertEquals(listOf("0!12345678", "1!abcdef01"), requested)
     }
 
     @Test

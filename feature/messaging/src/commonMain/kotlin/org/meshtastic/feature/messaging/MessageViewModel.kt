@@ -204,7 +204,11 @@ class MessageViewModel(
         packetRepository.getContactSettings().stateInWhileSubscribed(initialValue = emptyMap())
 
     private val contactKeyForPagedMessages: MutableStateFlow<String?> = MutableStateFlow(null)
-    private val pagedMessagesForContactKey: Flow<PagingData<Message>> =
+    /**
+     * Paged messages of the conversation chosen with [setContactKey]. A single property rather than a getter taking the
+     * key, so composition only reads it and never writes view-model state.
+     */
+    val pagedMessages: Flow<PagingData<Message>> =
         combine(contactKeyForPagedMessages.filterNotNull(), _showFiltered, contactSettings) {
                 contactKey,
                 showFiltered,
@@ -343,13 +347,6 @@ class MessageViewModel(
 
     fun setTitle(title: String) {
         _title.value = title
-    }
-
-    fun getMessagesFromPaged(contactKey: String): Flow<PagingData<Message>> {
-        if (contactKeyForPagedMessages.value != contactKey) {
-            contactKeyForPagedMessages.value = contactKey
-        }
-        return pagedMessagesForContactKey
     }
 
     /**

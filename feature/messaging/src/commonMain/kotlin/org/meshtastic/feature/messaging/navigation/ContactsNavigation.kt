@@ -64,7 +64,6 @@ fun EntryProviderScope<NavKey>.contactsGraph(
         val contactKey = args.contactKey
         val messageViewModel: org.meshtastic.feature.messaging.MessageViewModel =
             koinViewModel(key = "messages-$contactKey")
-        messageViewModel.setContactKey(contactKey)
 
         org.meshtastic.feature.messaging.MessageScreen(
             contactKey = contactKey,
