@@ -1711,7 +1711,10 @@ class SharedRadioInterfaceServiceLivenessTest {
                 List(STRESS_READERS) {
                     launch(Dispatchers.Default) {
                         while (running.value) {
-                            if (!service.serviceScope.isActive) cancelledScopeReads.incrementAndGet()
+                            // A reader may legitimately hold the previous scope while it is retired; what must never
+                            // happen is the *published* field still holding a scope that is already cancelled.
+                            val scope = service.serviceScope
+                            if (!scope.isActive && service.serviceScope === scope) cancelledScopeReads.incrementAndGet()
                             reads.incrementAndGet()
                             service.trySendToRadio(byteArrayOf(1, 2, 3))
                         }
