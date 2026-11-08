@@ -34,8 +34,8 @@ private const val DOWNLOAD_BUFFER_SIZE = 8192
  * zip-extraction side.
  *
  * This only streams when [response] is still unread, i.e. inside `client.prepareGet(url).execute { response -> … }`. A
- * response returned by `client.get(url)` has already been read into memory in full, whatever `bodyAsChannel()`
- * suggests — for a release zip that is tens of MB on the heap.
+ * response returned by `client.get(url)` has already been read into memory in full, whatever `bodyAsChannel()` suggests
+ * — for a release zip that is tens of MB on the heap.
  *
  * The caller owns [targetFile] on failure: a partial file is left for it to delete.
  *

@@ -111,35 +111,40 @@ abstract class BaseFirmwareFileHandler(private val client: HttpClient, protected
                 return@withContext null
             }
             if (!tempDir.exists()) tempDir.mkdirs()
+            var artifact: FirmwareArtifact? = null
             try {
                 // prepareGet + execute keeps the body unread until the block copies it to disk; client.get() would
                 // read the whole image (a release zip is tens of MB) into memory first.
-                client
-                    .prepareGet(url) {
-                        // Per request, not on the shared client: a firmware image is large and its link can be slow.
-                        // A retry restarts the transfer from byte 0, and the retriever already has its own fallbacks.
-                        retry { noRetry() }
-                        // The API's whole-request deadline would cut off a large image on a slow link. The socket
-                        // timeout still applies, so a stalled transfer fails instead of hanging.
-                        timeout { requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS }
-                    }
-                    .execute { response ->
-                        if (!response.status.isSuccess()) {
-                            Logger.w { "Download failed: ${response.status.value} for $url" }
-                            null
-                        } else {
-                            downloadResponseToFile(response, targetFile, onProgress)
-                            targetFile.toFirmwareArtifact()
+                artifact =
+                    client
+                        .prepareGet(url) {
+                            // Per request, not on the shared client: a firmware image is large and its link can be
+                            // slow.
+                            // A retry restarts the transfer from byte 0, and the retriever already has its own
+                            // fallbacks.
+                            retry { noRetry() }
+                            // The API's whole-request deadline would cut off a large image on a slow link. The socket
+                            // timeout still applies, so a stalled transfer fails instead of hanging.
+                            timeout { requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS }
                         }
-                    }
+                        .execute { response ->
+                            if (!response.status.isSuccess()) {
+                                Logger.w { "Download failed: ${response.status.value} for $url" }
+                                null
+                            } else {
+                                downloadResponseToFile(response, targetFile, onProgress)
+                                targetFile.toFirmwareArtifact()
+                            }
+                        }
             } catch (e: CancellationException) {
-                targetFile.delete()
                 throw e
             } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
                 Logger.w(e) { "Download failed for $url" }
-                targetFile.delete()
-                null
+            } finally {
+                // A failed, refused or cancelled transfer must not leave a partial image behind.
+                if (artifact == null) targetFile.delete()
             }
+            artifact
         }
 
     override suspend fun extractFirmware(

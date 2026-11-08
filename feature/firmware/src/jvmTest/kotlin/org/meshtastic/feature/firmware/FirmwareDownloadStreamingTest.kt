@@ -50,8 +50,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Proves [BaseFirmwareFileHandler.downloadFile] streams the body to disk (MF-01): the bytes reach the file while the
- * server is still sending, a failed or cancelled transfer leaves no partial file behind, and the call is neither retried
- * nor cut off by the shared client's whole-request timeout.
+ * server is still sending, a failed or cancelled transfer leaves no partial file behind, and the call is neither
+ * retried nor cut off by the shared client's whole-request timeout.
  *
  * Every test uses `runTest(timeout = …)`: the handler works on real IO threads, so the wall-clock timeout is what turns
  * a buffering implementation (which deadlocks against the handshake below) into a failure instead of a hang.
@@ -71,12 +71,12 @@ class FirmwareDownloadStreamingTest {
         return JvmFirmwareFileHandler(client)
     }
 
-    private fun MockRequestHandleScope.streaming(channel: ByteChannel, contentLength: Long?): HttpResponseData = respond(
-        content = channel,
-        status = HttpStatusCode.OK,
-        headers =
-        contentLength?.let { headersOf(HttpHeaders.ContentLength, it.toString()) } ?: headersOf(),
-    )
+    private fun MockRequestHandleScope.streaming(channel: ByteChannel, contentLength: Long?): HttpResponseData =
+        respond(
+            content = channel,
+            status = HttpStatusCode.OK,
+            headers = contentLength?.let { headersOf(HttpHeaders.ContentLength, it.toString()) } ?: headersOf(),
+        )
 
     @Test
     fun `the body reaches disk while the server is still sending`() = runTest(timeout = 10.seconds) {
@@ -147,7 +147,8 @@ class FirmwareDownloadStreamingTest {
         }
         val handler = handlerFor { streaming(body, contentLength = 2L * CHUNK) }
 
-        val download = async(Dispatchers.IO) { handler.downloadFile(URL, "cancel-test.bin") { started.complete(Unit) } }
+        val download =
+            async(Dispatchers.IO) { handler.downloadFile(URL, "cancel-test.bin") { started.complete(Unit) } }
         started.await()
         download.cancel()
         download.join()
