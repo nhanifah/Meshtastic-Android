@@ -281,6 +281,8 @@ abstract class MeshtasticDatabase : RoomDatabase() {
          *   `UNKNOWN` (0), as [Converters.intToMessageStatus] reads it.
          * - `packet.sfpp_prefix` and `reactions.sfpp_prefix` hold `substr(sfpp_hash, 1, 8)`, the key an SF++ status
          *   event is matched on, so that lookup is an index seek instead of a `substr` over every row.
+         * - `log` gets composite indexes ending in `received_date` for the node-detail, chart and map Flows, replacing
+         *   the single-column `from_num` and `port_num` indexes they cover.
          */
         internal val MIGRATION_67_68: Migration =
             object : Migration(67, 68) {
@@ -304,6 +306,20 @@ abstract class MeshtasticDatabase : RoomDatabase() {
                             "CREATE INDEX IF NOT EXISTS `index_${table}_sfpp_prefix` ON `$table` (`sfpp_prefix`)",
                         )
                     }
+                    connection.execSQL("DROP INDEX IF EXISTS `index_log_from_num`")
+                    connection.execSQL("DROP INDEX IF EXISTS `index_log_port_num`")
+                    connection.execSQL(
+                        "CREATE INDEX IF NOT EXISTS `index_log_from_num_port_num_received_date` " +
+                            "ON `log` (`from_num`, `port_num`, `received_date`)",
+                    )
+                    connection.execSQL(
+                        "CREATE INDEX IF NOT EXISTS `index_log_from_num_received_date` " +
+                            "ON `log` (`from_num`, `received_date`)",
+                    )
+                    connection.execSQL(
+                        "CREATE INDEX IF NOT EXISTS `index_log_port_num_received_date` " +
+                            "ON `log` (`port_num`, `received_date`)",
+                    )
                 }
             }
 

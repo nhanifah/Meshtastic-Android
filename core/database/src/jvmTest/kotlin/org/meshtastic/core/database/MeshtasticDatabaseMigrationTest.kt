@@ -774,6 +774,16 @@ class MeshtasticDatabaseMigrationTest {
                 val plan = queryPlan(connection, "SELECT * FROM $table WHERE sfpp_prefix = x'0102030405060708'")
                 assertTrue(plan.any { "index_${table}_sfpp_prefix" in it }, plan.toString())
             }
+
+            val logIndexes = queryColumn(connection, "SELECT name FROM pragma_index_list('log')").toSet()
+            assertTrue("index_log_from_num" !in logIndexes && "index_log_port_num" !in logIndexes, "$logIndexes")
+            val logPlan =
+                queryPlan(
+                    connection,
+                    "SELECT * FROM log WHERE from_num = 1 AND port_num = 67 ORDER BY received_date DESC LIMIT 10",
+                )
+            assertTrue(logPlan.any { "index_log_from_num_port_num_received_date" in it }, logPlan.toString())
+            assertTrue(logPlan.none { "TEMP B-TREE" in it }, logPlan.toString())
         }
     }
 

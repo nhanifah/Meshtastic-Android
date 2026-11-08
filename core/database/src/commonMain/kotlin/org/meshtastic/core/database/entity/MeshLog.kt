@@ -47,7 +47,16 @@ import org.meshtastic.core.model.MeshLog as ExternalMeshLog
 @Suppress("EmptyCatchBlock", "SwallowedException", "ConstructorParameterNaming")
 @Entity(
     tableName = "log",
-    indices = [Index(value = ["from_num"]), Index(value = ["port_num"]), Index(value = ["received_date"])],
+    // Every hot query filters on from_num and/or port_num and reads newest first, so each index ends in received_date
+    // and the rows come back in order without a temp B-tree sort. The single-column from_num and port_num indexes
+    // were prefixes of these and are gone.
+    indices =
+    [
+        Index(value = ["from_num", "port_num", "received_date"]),
+        Index(value = ["from_num", "received_date"]),
+        Index(value = ["port_num", "received_date"]),
+        Index(value = ["received_date"]),
+    ],
 )
 data class MeshLog(
     @PrimaryKey val uuid: String,

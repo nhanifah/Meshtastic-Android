@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 68,
-    "identityHash": "2e6f633b439f4ebd36a600318d3a236d",
+    "identityHash": "71ad33a7dc240d53894b1fdf60a364a3",
     "entities": [
       {
         "tableName": "my_node",
@@ -748,22 +748,35 @@
         },
         "indices": [
           {
-            "name": "index_log_from_num",
+            "name": "index_log_from_num_port_num_received_date",
             "unique": false,
             "columnNames": [
-              "from_num"
+              "from_num",
+              "port_num",
+              "received_date"
             ],
             "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_log_from_num` ON `${TABLE_NAME}` (`from_num`)"
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_log_from_num_port_num_received_date` ON `${TABLE_NAME}` (`from_num`, `port_num`, `received_date`)"
           },
           {
-            "name": "index_log_port_num",
+            "name": "index_log_from_num_received_date",
             "unique": false,
             "columnNames": [
-              "port_num"
+              "from_num",
+              "received_date"
             ],
             "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_log_port_num` ON `${TABLE_NAME}` (`port_num`)"
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_log_from_num_received_date` ON `${TABLE_NAME}` (`from_num`, `received_date`)"
+          },
+          {
+            "name": "index_log_port_num_received_date",
+            "unique": false,
+            "columnNames": [
+              "port_num",
+              "received_date"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_log_port_num_received_date` ON `${TABLE_NAME}` (`port_num`, `received_date`)"
           },
           {
             "name": "index_log_received_date",
@@ -1962,7 +1975,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '2e6f633b439f4ebd36a600318d3a236d')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '71ad33a7dc240d53894b1fdf60a364a3')"
     ]
   }
 }
