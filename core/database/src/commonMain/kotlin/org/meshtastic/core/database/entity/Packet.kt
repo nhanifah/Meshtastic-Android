@@ -170,6 +170,13 @@ data class Packet(
         }
 }
 
+/** Message and unread counts of one conversation, as [org.meshtastic.core.database.dao.PacketDao] groups them. */
+data class ContactMessageCountRow(
+    @ColumnInfo(name = "contact_key") val contactKey: String,
+    @ColumnInfo(name = "message_count") val messageCount: Int,
+    @ColumnInfo(name = "unread_count") val unreadCount: Int,
+)
+
 /** Bytes of an SF++ hash that a status-by-hash event is matched on. */
 const val SFPP_PREFIX_BYTES = 8
 

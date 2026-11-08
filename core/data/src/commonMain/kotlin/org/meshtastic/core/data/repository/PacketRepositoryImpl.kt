@@ -23,6 +23,7 @@ import androidx.paging.PagingSource
 import androidx.paging.map
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
@@ -36,6 +37,7 @@ import org.meshtastic.core.database.entity.PacketEntity
 import org.meshtastic.core.database.entity.toReaction
 import org.meshtastic.core.di.CoroutineDispatchers
 import org.meshtastic.core.model.ContactSettings
+import org.meshtastic.core.repository.ContactMessageCounts
 import org.meshtastic.core.model.DataPacket
 import org.meshtastic.core.model.Message
 import org.meshtastic.core.model.MessageStatus
@@ -80,6 +82,55 @@ class PacketRepositoryImpl(private val dbManager: DatabaseProvider, private val 
 
     override suspend fun getMessageCount(contact: String): Int = dbManager.withReadDb {
         it.packetDao().getMessageCount(contact)
+    }
+
+    override fun getContactMessageCounts(): Flow<Map<String, ContactMessageCounts>> = dbManager
+        .observeCurrentDb("PacketRepository.getContactMessageCounts") { db -> db.packetDao().getContactMessageCounts() }
+        .map { rows -> rows.associate { it.contactKey to ContactMessageCounts(it.messageCount, it.unreadCount) } }
+
+    override fun getDirectContactKey(nodeId: String): Flow<String?> {
+        // Every spelling a direct conversation with nodeId can have: legacy bare id, or a one-digit channel prefix.
+        val candidates = listOf(nodeId) + (0..MAX_CHANNEL_PREFIX_DIGIT).map { "$it$nodeId" }
+        return dbManager
+            .observeCurrentDb("PacketRepository.getDirectContactKey") { db ->
+                db.packetDao().getLatestContactKeyAmong(candidates)
+            }
+            .distinctUntilChanged()
+    }
+
+    /** Pages newest-first through every conversation once, instead of one query per contact (DB-02). */
+    override suspend fun getRecentMessages(
+        limit: Int,
+        perContactLimit: Int,
+        getNode: suspend (String?) -> Node,
+    ): List<Message> {
+        if (limit <= 0 || perContactLimit <= 0) return emptyList()
+        val picked =
+            dbManager.withReadDb { db ->
+                val dao = db.packetDao()
+                val picked = mutableListOf<PacketEntity>()
+                val takenPerContact = mutableMapOf<String, Int>()
+                var beforeTime = Long.MAX_VALUE
+                var beforeUuid = Long.MAX_VALUE
+                do {
+                    val page = dao.getRecentMessagesPage(beforeTime, beforeUuid, RECENT_MESSAGES_PAGE_SIZE)
+                    for (entity in page) {
+                        if (picked.size == limit) break
+                        val taken = takenPerContact[entity.packet.contact_key] ?: 0
+                        if (taken < perContactLimit) {
+                            picked += entity
+                            takenPerContact[entity.packet.contact_key] = taken + 1
+                        }
+                    }
+                    page.lastOrNull()?.let {
+                        beforeTime = it.packet.received_time
+                        beforeUuid = it.packet.uuid
+                    }
+                } while (picked.size < limit && page.size == RECENT_MESSAGES_PAGE_SIZE)
+                picked
+            }
+        val cachedGetNode = memoize(getNode)
+        return picked.map { it.toMessage(cachedGetNode) }
     }
 
     override suspend fun getUnreadCount(contact: String): Int = dbManager.withReadDb {
@@ -629,6 +680,10 @@ class PacketRepositoryImpl(private val dbManager: DatabaseProvider, private val 
 
     companion object {
         private const val CONTACTS_PAGE_SIZE = 30
+        private const val RECENT_MESSAGES_PAGE_SIZE = 100
+
+        /** Channel prefixes are a single digit: slots 0-7 and the PKI channel 8. */
+        private const val MAX_CHANNEL_PREFIX_DIGIT = 9
         private const val MESSAGES_PAGE_SIZE = 50
     }
 }

@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.Flow
 import okio.ByteString
 import org.meshtastic.core.common.util.nowMillis
 import org.meshtastic.core.database.DatabaseConstants.SQLITE_MAX_BIND_PARAMETERS
+import org.meshtastic.core.database.entity.ContactMessageCountRow
 import org.meshtastic.core.database.entity.ContactSettings
 import org.meshtastic.core.database.entity.Packet
 import org.meshtastic.core.database.entity.PacketEntity
@@ -56,12 +57,26 @@ interface PacketDao {
     )
     fun getAllPackets(portNum: Int): Flow<List<Packet>>
 
+    /**
+     * The newest unfiltered text message of every conversation, keyed by contact, newest conversation first.
+     *
+     * Grouped in SQL like [getContactKeysPaged]: this Flow re-runs on every write to `packet`, and it used to decode
+     * every text message ever stored to keep one row per contact.
+     */
     @Query(
         """
-    SELECT * FROM packet
-    WHERE (myNodeNum = 0 OR myNodeNum = (SELECT myNodeNum FROM my_node))
-        AND port_num = 1 AND filtered = 0
-    ORDER BY received_time DESC
+    SELECT p.* FROM packet p
+    INNER JOIN (
+        SELECT contact_key, MAX(received_time) as max_time
+        FROM packet
+        WHERE (myNodeNum = 0 OR myNodeNum = (SELECT myNodeNum FROM my_node))
+            AND port_num = 1 AND filtered = 0
+        GROUP BY contact_key
+    ) latest ON p.contact_key = latest.contact_key AND p.received_time = latest.max_time
+    WHERE (p.myNodeNum = 0 OR p.myNodeNum = (SELECT myNodeNum FROM my_node))
+        AND p.port_num = 1 AND p.filtered = 0
+    GROUP BY p.contact_key
+    ORDER BY p.received_time DESC
     """,
     )
     fun getContactKeys(): Flow<
@@ -98,6 +113,55 @@ interface PacketDao {
     """,
     )
     suspend fun getMessageCount(contact: String): Int
+
+    /**
+     * [getMessageCount] and [getUnreadCount] for every conversation in one grouped pass, as a Flow, so a contact list
+     * does not issue two count queries per contact on every change.
+     */
+    @Query(
+        """
+    SELECT contact_key,
+        COUNT(*) AS message_count,
+        SUM(CASE WHEN read = 0 AND filtered = 0 THEN 1 ELSE 0 END) AS unread_count
+    FROM packet
+    WHERE (myNodeNum = 0 OR myNodeNum = (SELECT myNodeNum FROM my_node))
+        AND port_num = 1
+    GROUP BY contact_key
+    """,
+    )
+    fun getContactMessageCounts(): Flow<List<ContactMessageCountRow>>
+
+    /**
+     * The most recently used of [contactKeys] that holds an unfiltered text message, or null. Lets a screen ask
+     * whether a conversation exists without observing every contact.
+     */
+    @Query(
+        """
+    SELECT contact_key FROM packet
+    WHERE (myNodeNum = 0 OR myNodeNum = (SELECT myNodeNum FROM my_node))
+        AND port_num = 1 AND filtered = 0 AND contact_key IN (:contactKeys)
+    ORDER BY received_time DESC
+    LIMIT 1
+    """,
+    )
+    fun getLatestContactKeyAmong(contactKeys: List<String>): Flow<String?>
+
+    /**
+     * One page of unfiltered text messages across every conversation, newest first, strictly older than
+     * ([beforeReceivedTime], [beforeUuid]). Start from [Long.MAX_VALUE] for both.
+     */
+    @Transaction
+    @Query(
+        """
+    SELECT * FROM packet
+    WHERE (myNodeNum = 0 OR myNodeNum = (SELECT myNodeNum FROM my_node))
+        AND port_num = 1 AND filtered = 0
+        AND (received_time, uuid) < (:beforeReceivedTime, :beforeUuid)
+    ORDER BY received_time DESC, uuid DESC
+    LIMIT :pageSize
+    """,
+    )
+    suspend fun getRecentMessagesPage(beforeReceivedTime: Long, beforeUuid: Long, pageSize: Int): List<PacketEntity>
 
     @Query(
         """
