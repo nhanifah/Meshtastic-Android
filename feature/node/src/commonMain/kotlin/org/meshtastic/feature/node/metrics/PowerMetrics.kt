@@ -181,10 +181,11 @@ fun PowerMetricsScreen(viewModel: MetricsViewModel, onNavigateUp: () -> Unit) {
             )
         },
         listPart = { modifier, selectedX, lazyListState, onCardClick ->
+            val keys = remember(data) { data.timeKeys { telemetry -> telemetry.time.toLong() } }
             LazyColumn(modifier = modifier.fillMaxSize(), state = lazyListState) {
                 itemsIndexed(
                     data,
-                    key = { index, telemetry -> "${telemetry.time}_$index" },
+                    key = { index, _ -> keys[index] },
                     contentType = { _, _ -> "power_metrics" },
                 ) { _, telemetry ->
                     PowerMetricsCard(

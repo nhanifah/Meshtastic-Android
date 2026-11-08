@@ -195,10 +195,11 @@ fun DeviceMetricsScreen(viewModel: MetricsViewModel, onNavigateUp: () -> Unit) {
             )
         },
         listPart = { modifier, selectedX, lazyListState, onCardClick ->
+            val keys = remember(data) { data.timeKeys { telemetry -> telemetry.time.toLong() } }
             LazyColumn(modifier = modifier.fillMaxSize(), state = lazyListState) {
                 itemsIndexed(
                     data,
-                    key = { index, telemetry -> "${telemetry.time}_$index" },
+                    key = { index, _ -> keys[index] },
                     contentType = { _, _ -> "device_metrics" },
                 ) { _, telemetry ->
                     DeviceMetricsCard(
@@ -607,10 +608,11 @@ private fun DeviceMetricsScreenPreview() {
                 )
 
                 /* Device Metric Cards */
+                val keys = remember(telemetries) { telemetries.timeKeys { telemetry -> telemetry.time.toLong() } }
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
                     itemsIndexed(
                         telemetries,
-                        key = { index, telemetry -> "${telemetry.time}_$index" },
+                        key = { index, _ -> keys[index] },
                         contentType = { _, _ -> "device_metrics" },
                     ) { _, telemetry ->
                         DeviceMetricsCard(telemetry = telemetry, isSelected = false, onClick = {})

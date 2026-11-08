@@ -231,10 +231,14 @@ fun AirQualityMetricsScreen(viewModel: MetricsViewModel, onNavigateUp: () -> Uni
             )
         },
         listPart = { modifier, selectedX, lazyListState, onCardClick ->
+            val keys =
+                remember(newestFirstSamples) {
+                    newestFirstSamples.timeKeys { sample -> sample.telemetry.time.toLong() }
+                }
             LazyColumn(modifier = modifier.fillMaxSize(), state = lazyListState) {
                 itemsIndexed(
                     newestFirstSamples,
-                    key = { index, sample -> "${sample.telemetry.time}_$index" },
+                    key = { index, _ -> keys[index] },
                     contentType = { _, _ -> "air_quality_metrics" },
                 ) { _, sample ->
                     AirQualityMetricsCard(
