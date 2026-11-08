@@ -31,7 +31,9 @@ import io.kotest.property.Arb
 import io.kotest.property.arbitrary.int
 import io.kotest.property.checkAll
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
@@ -42,6 +44,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import org.meshtastic.core.common.di.asServiceScope
 import org.meshtastic.core.common.util.nowMillis
 import org.meshtastic.core.model.ConnectionEpochs
@@ -105,7 +108,7 @@ class PacketHandlerImplTest {
 
     private val responseTimeoutCrossingMillis = PacketHandlerImpl.RESPONSE_TIMEOUT.inWholeMilliseconds + 1
 
-    private fun handlerWithScope(scope: TestScope) = PacketHandlerImpl(
+    private fun handlerWithScope(scope: CoroutineScope) = PacketHandlerImpl(
         lazy { packetRepository },
         radioInterfaceService,
         lazy { meshLogRepository },
@@ -434,6 +437,31 @@ class PacketHandlerImplTest {
 
         assertEquals(AwaitedSendStatus.ACCEPTED, result.await().status)
     }
+
+    /**
+     * CC-03: the queue worker waits for QueueStatus under its own response timeout. A timeout from an *outer*
+     * `withTimeout` that owns the service scope is also a `TimeoutCancellationException`; it must cancel the worker
+     * (settling the packet as stopped) instead of being mistaken for a missing QueueStatus and swallowed.
+     */
+    @Test
+    fun `an outer timeout cancelling the service scope is not mistaken for a missing queue status`() =
+        runTest(testDispatcher) {
+            connectionStateFlow.value = ConnectionState.Connected
+            everySuspend { packetRepository.applyOutgoingQueueStatus(any(), any()) } returns
+                PersistedPacket(PERSISTED_ID, storedTextPacket(id = 830, status = MessageStatus.QUEUED))
+            val outerTimeout = PacketHandlerImpl.RESPONSE_TIMEOUT / 5
+
+            val finished =
+                withTimeoutOrNull(outerTimeout) {
+                    val scopedHandler = handlerWithScope(CoroutineScope(coroutineContext))
+                    assertTrue(scopedHandler.sendToRadio(outboundDataPacket(830)))
+                    awaitCancellation()
+                }
+            testScheduler.runCurrent()
+
+            assertEquals(null, finished)
+            verifySuspend { packetRepository.applyOutgoingQueueStatus(any(), MessageStatus.ERROR) }
+        }
 
     @Test
     fun `stopping the queue completes an awaiting packet still behind the backlog`() = runTest(testDispatcher) {

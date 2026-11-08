@@ -24,14 +24,12 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.core.annotation.Single
 import org.meshtastic.core.common.di.ServiceScope
@@ -468,17 +466,22 @@ class PacketHandlerImpl(
         try {
             val response = sendPacket(packet, pending, expectedConnectionVersion)
             Logger.d { "queueJob packet id=${packet.id.toUInt()} waiting for QueueStatus" }
-            val status = withTimeout(RESPONSE_TIMEOUT) { response.await() }
-            Logger.d { "queueJob packet id=${packet.id.toUInt()} queue status $status" }
-            if (status != AwaitedSendStatus.ACCEPTED) changeStatus(packet, MessageStatus.ERROR)
-            removePendingIfTerminal(packet.id, pending)
-        } catch (_: TimeoutCancellationException) {
-            Logger.d { "queueJob packet id=${packet.id.toUInt()} queue response timeout" }
-            responseMutex.withLock {
-                // QueueStatus is a bounded, lossy phone-side signal in firmware. A timeout after transport dispatch is
-                // therefore inconclusive: release the local queue stage, but keep any strict routing waiter alive.
-                pending.completeQueue(AwaitedSendStatus.TIMED_OUT, routingTerminal = false)
-                removePendingIfTerminalLocked(packet.id, pending)
+            // withTimeoutOrNull keeps our own response timeout apart from an outer cancellation (CC-03): a timeout of
+            // an enclosing withTimeout is also a TimeoutCancellationException and must reach the cancellation branch.
+            val status = withTimeoutOrNull(RESPONSE_TIMEOUT) { response.await() }
+            if (status == null) {
+                Logger.d { "queueJob packet id=${packet.id.toUInt()} queue response timeout" }
+                responseMutex.withLock {
+                    // QueueStatus is a bounded, lossy phone-side signal in firmware. A timeout after transport
+                    // dispatch is therefore inconclusive: release the local queue stage, but keep any strict routing
+                    // waiter alive.
+                    pending.completeQueue(AwaitedSendStatus.TIMED_OUT, routingTerminal = false)
+                    removePendingIfTerminalLocked(packet.id, pending)
+                }
+            } else {
+                Logger.d { "queueJob packet id=${packet.id.toUInt()} queue status $status" }
+                if (status != AwaitedSendStatus.ACCEPTED) changeStatus(packet, MessageStatus.ERROR)
+                removePendingIfTerminal(packet.id, pending)
             }
         } catch (e: CancellationException) {
             withContext(NonCancellable) {
