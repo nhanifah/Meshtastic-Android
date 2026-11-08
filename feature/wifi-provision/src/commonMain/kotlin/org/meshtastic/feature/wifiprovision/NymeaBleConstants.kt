@@ -73,6 +73,9 @@ internal object NymeaBleConstants {
     /** Timeout for optional GetConnection metadata lookup after a successful connect command. */
     val CONNECTION_INFO_TIMEOUT = 2.seconds
 
+    /** Reassembled replies buffered before the oldest is dropped; a command round-trip needs one or two. */
+    const val RESPONSE_BUFFER_CAPACITY = 16
+
     /** Settle time after subscribing to notifications before sending commands. */
     val SUBSCRIPTION_SETTLE = 300.milliseconds
     // endregion

@@ -68,6 +68,12 @@ internal data class NymeaConnectCommand(
 // Responses (device → app)
 // ---------------------------------------------------------------------------
 
+/**
+ * Just the command echo of a reply, whatever its payload shape (`p` is an object for GetConnection but a list for
+ * GetNetworks), so a reply can be matched to the command it answers before it is decoded in full.
+ */
+@Serializable internal data class NymeaCommandEcho(@SerialName("c") val command: Int = -1)
+
 /** Generic response — present in every reply from the device. */
 @Serializable
 internal data class NymeaResponse(
