@@ -111,8 +111,9 @@ fun HostMetricsLogScreen(viewModel: MetricsViewModel, onNavigateUp: () -> Unit) 
             )
         },
         listPart = { listModifier, selectedX, lazyListState, onCardClick ->
+            val keys = remember(filteredData) { filteredData.timeKeys { t -> t.time.toLong() } }
             LazyColumn(modifier = listModifier.fillMaxSize(), state = lazyListState) {
-                itemsIndexed(filteredData, key = { index, t -> "${t.time}_$index" }) { _, telemetry ->
+                itemsIndexed(filteredData, key = { index, _ -> keys[index] }) { _, telemetry ->
                     HostMetricsCard(
                         telemetry = telemetry,
                         isSelected = telemetry.time.toDouble() == selectedX,

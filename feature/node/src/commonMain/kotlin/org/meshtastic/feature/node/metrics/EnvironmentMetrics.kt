@@ -34,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -142,10 +143,14 @@ fun EnvironmentMetricsScreen(viewModel: MetricsViewModel, onNavigateUp: () -> Un
             )
         },
         listPart = { modifier, selectedX, lazyListState, onCardClick ->
+            // Read once, so the rows and their keys come from the same emission: the state behind the delegate can move
+            // on before the list's item provider reads it.
+            val telemetries = filteredTelemetries
+            val keys = remember(telemetries) { telemetries.timeKeys { telemetry -> telemetry.time.toLong() } }
             LazyColumn(modifier = modifier.fillMaxSize(), state = lazyListState) {
                 itemsIndexed(
-                    filteredTelemetries,
-                    key = { index, telemetry -> "${telemetry.time}_$index" },
+                    telemetries,
+                    key = { index, _ -> keys[index] },
                     contentType = { _, _ -> "environment_metrics" },
                 ) { _, telemetry ->
                     EnvironmentMetricsCard(

@@ -23,9 +23,11 @@ import dev.mokkery.mock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
+import org.meshtastic.core.di.CoroutineDispatchers
 import org.meshtastic.core.model.Node
 import org.meshtastic.core.model.Node.Companion.PUBLIC_KEY_SIZE
 import org.meshtastic.core.model.NodeSortOption
@@ -41,13 +43,15 @@ class GetFilteredNodesUseCaseTest {
 
     private lateinit var nodeRepository: NodeRepository
     private lateinit var useCase: GetFilteredNodesUseCase
+    private val testDispatcher = UnconfinedTestDispatcher()
+    private val dispatchers = CoroutineDispatchers(io = testDispatcher, main = testDispatcher, default = testDispatcher)
 
     @BeforeTest
     fun setUp() {
         nodeRepository = mock()
         // The use case reads the local node number to exempt the connected node from excludeUnheard.
         every { nodeRepository.myNodeInfo } returns MutableStateFlow(null)
-        useCase = GetFilteredNodesUseCase(nodeRepository)
+        useCase = GetFilteredNodesUseCase(nodeRepository, dispatchers)
     }
 
     private fun createNode(
@@ -81,7 +85,7 @@ class GetFilteredNodesUseCaseTest {
     }
 
     @Test
-    fun `invoke applies repository filters and returns nodes`() = runTest {
+    fun `invoke applies repository filters and returns nodes`() = runTest(testDispatcher) {
         // Arrange
         val nodes = listOf(createNode(1), createNode(2))
         val filter = NodeFilterState(filterText = "Node", includeUnknown = true)
@@ -105,7 +109,7 @@ class GetFilteredNodesUseCaseTest {
     }
 
     @Test
-    fun `invoke filters out ignored nodes if showIgnored is false`() = runTest {
+    fun `invoke filters out ignored nodes if showIgnored is false`() = runTest(testDispatcher) {
         // Arrange
         val normalNode = createNode(1, ignored = false)
         val ignoredNode = createNode(2, ignored = true)
@@ -123,7 +127,7 @@ class GetFilteredNodesUseCaseTest {
     }
 
     @Test
-    fun `invoke filters out infrastructure nodes if excludeInfrastructure is true`() = runTest {
+    fun `invoke filters out infrastructure nodes if excludeInfrastructure is true`() = runTest(testDispatcher) {
         // Arrange
         val clientNode = createNode(1, role = Config.DeviceConfig.Role.CLIENT)
         val routerNode = createNode(2, role = Config.DeviceConfig.Role.ROUTER)
@@ -146,13 +150,14 @@ class GetFilteredNodesUseCaseTest {
     }
 
     @Test
-    fun `invoke filters out MQTT nodes if excludeMqtt is true`() = runTest {
+    fun `invoke filters out MQTT nodes if excludeMqtt is true`() = runTest(testDispatcher) {
         // Arrange
         val loraNode = createNode(1, viaMqtt = false)
         val mqttNode = createNode(2, viaMqtt = true)
         val filter = NodeFilterState(excludeMqtt = true)
 
-        every { nodeRepository.getNodes(any(), any(), any(), any(), any()) } returns flowOf(listOf(loraNode, mqttNode))
+        every { nodeRepository.getNodes(any(), any(), any(), any(), any()) } returns
+            flowOf(listOf(loraNode, mqttNode))
 
         // Act
         val result = useCase(filter, NodeSortOption.LAST_HEARD).first()
@@ -163,13 +168,14 @@ class GetFilteredNodesUseCaseTest {
     }
 
     @Test
-    fun `invoke keeps MQTT nodes if excludeMqtt is false`() = runTest {
+    fun `invoke keeps MQTT nodes if excludeMqtt is false`() = runTest(testDispatcher) {
         // Arrange
         val loraNode = createNode(1, viaMqtt = false)
         val mqttNode = createNode(2, viaMqtt = true)
         val filter = NodeFilterState(excludeMqtt = false)
 
-        every { nodeRepository.getNodes(any(), any(), any(), any(), any()) } returns flowOf(listOf(loraNode, mqttNode))
+        every { nodeRepository.getNodes(any(), any(), any(), any(), any()) } returns
+            flowOf(listOf(loraNode, mqttNode))
 
         // Act
         val result = useCase(filter, NodeSortOption.LAST_HEARD).first()
@@ -179,7 +185,7 @@ class GetFilteredNodesUseCaseTest {
     }
 
     @Test
-    fun `the signed filter keeps only nodes whose signature the radio verified`() = runTest {
+    fun `the signed filter keeps only nodes whose signature the radio verified`() = runTest(testDispatcher) {
         val nodes = listOf(createNode(1), createNode(2, signsPackets = true))
         every { nodeRepository.getNodes() } returns flowOf(nodes)
 
@@ -189,7 +195,7 @@ class GetFilteredNodesUseCaseTest {
     }
 
     @Test
-    fun `the encrypted filter keeps a key on file and drops one that stopped matching`() = runTest {
+    fun `the encrypted filter keeps a key on file and drops one that stopped matching`() = runTest(testDispatcher) {
         val nodes =
             listOf(
                 createNode(1),
@@ -205,7 +211,7 @@ class GetFilteredNodesUseCaseTest {
     }
 
     @Test
-    fun `the unheard filter drops a node the radio can no longer reach`() = runTest {
+    fun `the unheard filter drops a node the radio can no longer reach`() = runTest(testDispatcher) {
         val nodes = listOf(createNode(1), createNode(2, heardOnCurrentLora = false))
         every { nodeRepository.getNodes() } returns flowOf(nodes)
 
@@ -215,9 +221,11 @@ class GetFilteredNodesUseCaseTest {
     }
 
     @Test
-    fun `the unheard filter keeps an MQTT node which reads unheard permanently`() = runTest {
-        // The radio only marks a node heard on the current LoRa config when it arrives over RF, so an MQTT-only node
-        // reads false permanently. That is not the same as "went unreachable when the settings changed", and hiding it
+    fun `the unheard filter keeps an MQTT node which reads unheard permanently`() = runTest(testDispatcher) {
+        // The radio only marks a node heard on the current LoRa config when it arrives over RF, so an MQTT-only
+        // node
+        // reads false permanently. That is not the same as "went unreachable when the settings changed", and hiding
+        // it
         // would empty the list on an MQTT-uplinked mesh.
         val nodes = listOf(createNode(1, viaMqtt = true, heardOnCurrentLora = false), createNode(2))
         every { nodeRepository.getNodes() } returns flowOf(nodes)
@@ -225,5 +233,15 @@ class GetFilteredNodesUseCaseTest {
         val result = useCase(NodeFilterState(excludeUnheard = true), NodeSortOption.LAST_HEARD).first()
 
         assertEquals(listOf(1, 2), result.map { it.num }.sorted())
+    }
+
+    @Test
+    fun `invoke drops a node number the source emitted twice`() = runTest(testDispatcher) {
+        every { nodeRepository.getNodes(any(), any(), any(), any(), any()) } returns
+            flowOf(listOf(createNode(1), createNode(2), createNode(1, name = "Again")))
+
+        val result = useCase(NodeFilterState(), NodeSortOption.LAST_HEARD).first()
+
+        assertEquals(listOf(1, 2), result.map { it.num })
     }
 }

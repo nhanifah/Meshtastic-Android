@@ -155,19 +155,15 @@ fun NodeListScreen(
     val state by viewModel.nodesUiState.collectAsStateWithLifecycle()
     val lastTracerouteTime by viewModel.lastTracerouteTime.collectAsStateWithLifecycle()
 
-    // Dedup by num: it's the LazyColumn key (must be unique) but the upstream flow can momentarily emit
-    // two entries with the same num (a num=0 unknown-node placeholder, or a brief double-emission during
-    // an active-DB switch). Dedup once here so the count in the app bar and the rendered rows agree.
-    // Composite "num_index" keys would also fix the crash but break animateItem() reorder animations.
-    val allNodes by viewModel.nodeList.collectAsStateWithLifecycle()
-    val nodes = remember(allNodes) { allNodes.distinctBy { it.num } }
+    // Already unique by num (GetFilteredNodesUseCase dedups it off the main thread): num is the LazyColumn key.
+    val nodes by viewModel.nodeList.collectAsStateWithLifecycle()
     val ourNode by viewModel.ourNodeInfo.collectAsStateWithLifecycle()
     val onlineNodeCount by viewModel.onlineNodeCount.collectAsStateWithLifecycle(0)
     val totalNodeCount by viewModel.totalNodeCount.collectAsStateWithLifecycle(0)
     val unfilteredNodes by viewModel.unfilteredNodeList.collectAsStateWithLifecycle()
     val unheardNodes by viewModel.unheardBannerNodes.collectAsStateWithLifecycle()
     val deviceImageUrls by viewModel.deviceImageUrls.collectAsStateWithLifecycle()
-    val ignoredNodeCount = unfilteredNodes.count { it.isIgnored }
+    val ignoredNodeCount by viewModel.ignoredNodeCount.collectAsStateWithLifecycle()
 
     // No cache window here: this pane renders inside ThreePaneScaffold's LookaheadScope, where a
     // prefetched item can reach the main placement pass before the lookahead pass has measured it.

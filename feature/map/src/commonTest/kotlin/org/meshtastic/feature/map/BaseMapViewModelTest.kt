@@ -24,7 +24,9 @@ import dev.mokkery.matcher.any
 import dev.mokkery.mock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -35,9 +37,11 @@ import org.meshtastic.core.model.ConnectionState
 import org.meshtastic.core.model.DataPacket
 import org.meshtastic.core.model.Node
 import org.meshtastic.core.model.NodeAddress
+import org.meshtastic.core.model.NodeSortOption
 import org.meshtastic.core.network.repository.NetworkRepository
 import org.meshtastic.core.repository.MapFilterPrefs
 import org.meshtastic.core.repository.MapPrefs
+import org.meshtastic.core.repository.NodeRepository
 import org.meshtastic.core.repository.PacketRepository
 import org.meshtastic.core.testing.FakeLocaleUnitsProvider
 import org.meshtastic.core.testing.FakeNodeRepository
@@ -176,6 +180,48 @@ class BaseMapViewModelTest {
             .build(),
         isIgnored = isIgnored,
     )
+
+    /**
+     * MF-10: the pickers' node list and the map's own each opened a full-table query, so every node update ran the
+     * query and its row mapping twice while the map was open.
+     */
+    @Test
+    fun `the node list and the map read the nodes through one repository subscription`() = runTest(testDispatcher) {
+        var subscriptions = 0
+        val counting =
+            object : NodeRepository by nodeRepository {
+                override fun getNodes(
+                    sort: NodeSortOption,
+                    filter: String,
+                    includeUnknown: Boolean,
+                    onlyOnline: Boolean,
+                    onlyDirect: Boolean,
+                ): Flow<List<Node>> =
+                    nodeRepository.getNodes(sort, filter, includeUnknown, onlyOnline, onlyDirect).onStart {
+                        subscriptions++
+                    }
+            }
+        val vm =
+            BaseMapViewModel(
+                mapPrefs = mapPrefs,
+                nodeRepository = counting,
+                packetRepository = packetRepository,
+                radioController = radioController,
+                radioConfigRepository = radioConfigRepository,
+                notificationPrefs = FakeNotificationPrefs(),
+                localeUnitsProvider = localeUnitsProvider,
+                networkRepository = networkRepository,
+            )
+
+        vm.nodes.test {
+            vm.nodesWithPosition.test {
+                awaitItem()
+                cancelAndIgnoreRemainingEvents()
+            }
+            cancelAndIgnoreRemainingEvents()
+        }
+        assertEquals(1, subscriptions)
+    }
 
     @Test
     fun testConnectionStateFlow() = runTest(testDispatcher) {

@@ -108,10 +108,11 @@ fun PositionLogScreen(
             trackMap(destNum, positions, modifier, selectedTime, { time -> onPointSelected(time.toDouble()) }, false)
         },
         listPart = { modifier, selectedX, lazyListState, onCardClick ->
+            val keys = remember(positions) { positions.timeKeys { position -> position.time.toLong() } }
             LazyColumn(modifier = modifier.fillMaxSize(), state = lazyListState) {
                 itemsIndexed(
                     positions,
-                    key = { index, position -> "${position.time}_$index" },
+                    key = { index, _ -> keys[index] },
                     contentType = { _, _ -> "position_log" },
                 ) { _, position ->
                     PositionCard(

@@ -18,8 +18,9 @@ package org.meshtastic.feature.node.domain.usecase
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flowOn
 import org.koin.core.annotation.Single
+import org.meshtastic.core.di.CoroutineDispatchers
 import org.meshtastic.core.model.Node
 import org.meshtastic.core.model.NodeSortOption
 import org.meshtastic.core.repository.NodeRepository
@@ -28,8 +29,15 @@ import org.meshtastic.feature.node.model.isEffectivelyUnmessageable
 import org.meshtastic.proto.Config
 
 @Single
-open class GetFilteredNodesUseCase constructor(private val nodeRepository: NodeRepository) {
-    @Suppress("CyclomaticComplexMethod", "LongMethod")
+open class GetFilteredNodesUseCase
+constructor(
+    private val nodeRepository: NodeRepository,
+    private val dispatchers: CoroutineDispatchers,
+) {
+    /**
+     * The repository narrows by search text, sort, unknown, online and direct; the rest is decided here, in one pass
+     * per row and off the main thread — a mesh can hold thousands of rows and this re-runs on every node update.
+     */
     open operator fun invoke(filter: NodeFilterState, sort: NodeSortOption): Flow<List<Node>> = nodeRepository
         .getNodes(
             sort = sort,
@@ -38,35 +46,34 @@ open class GetFilteredNodesUseCase constructor(private val nodeRepository: NodeR
             onlyOnline = filter.onlyOnline,
             onlyDirect = filter.onlyDirect,
         )
-        .combine(nodeRepository.myNodeInfo) { list, myNodeInfo -> list to myNodeInfo?.myNodeNum }
-        .map { (list, ourNum) ->
-            list
-                .filter { node -> node.isIgnored == filter.showIgnored }
-                .filter { node ->
-                    if (filter.excludeInfrastructure) {
-                        val role = node.user.role
-
-                        @Suppress("DEPRECATION")
-                        val infrastructureRoles =
-                            listOf(
-                                Config.DeviceConfig.Role.ROUTER,
-                                Config.DeviceConfig.Role.REPEATER,
-                                Config.DeviceConfig.Role.ROUTER_LATE,
-                                Config.DeviceConfig.Role.CLIENT_BASE,
-                            )
-                        role !in infrastructureRoles && !node.isEffectivelyUnmessageable
-                    } else {
-                        true
-                    }
-                }
-                // The raw signing flag, not the version-gated indicator: the filter answers "has the radio verified
-                // this node's signature", which is what the badge beside it claims.
-                .filter { node -> if (filter.onlySigned) node.signsPackets else true }
-                .filter { node -> if (filter.onlyEncrypted) node.hasPKC && !node.mismatchKey else true }
-                .filter { node -> if (filter.excludeMqtt) !node.viaMqtt else true }
-                // The connected node is never unreachable from itself, and both row renderers already exempt it.
-                .filter { node ->
-                    if (filter.excludeUnheard) !node.isUnheardOnCurrentLora || node.num == ourNum else true
-                }
+        .combine(nodeRepository.myNodeInfo) { list, myNodeInfo ->
+            val ourNum = myNodeInfo?.myNodeNum
+            // Unique by num, the node list's LazyColumn key: the source can briefly emit a num twice (a num=0
+            // placeholder, or a double emission during an active-DB switch). Composite "num_index" keys would avoid
+            // the crash too but break animateItem() reorder animations.
+            val seen = HashSet<Int>(list.size)
+            list.filter { node -> filter.accepts(node, ourNum) && seen.add(node.num) }
         }
+        .flowOn(dispatchers.default)
+
+    private fun NodeFilterState.accepts(node: Node, ourNum: Int?): Boolean = node.isIgnored == showIgnored &&
+        (!excludeInfrastructure || (node.user.role !in INFRASTRUCTURE_ROLES && !node.isEffectivelyUnmessageable)) &&
+        // The raw signing flag, not the version-gated indicator: the filter answers "has the radio verified this
+        // node's signature", which is what the badge beside it claims.
+        (!onlySigned || node.signsPackets) &&
+        (!onlyEncrypted || (node.hasPKC && !node.mismatchKey)) &&
+        (!excludeMqtt || !node.viaMqtt) &&
+        // The connected node is never unreachable from itself, and both row renderers already exempt it.
+        (!excludeUnheard || !node.isUnheardOnCurrentLora || node.num == ourNum)
+
+    private companion object {
+        @Suppress("DEPRECATION")
+        val INFRASTRUCTURE_ROLES =
+            setOf(
+                Config.DeviceConfig.Role.ROUTER,
+                Config.DeviceConfig.Role.REPEATER,
+                Config.DeviceConfig.Role.ROUTER_LATE,
+                Config.DeviceConfig.Role.CLIENT_BASE,
+            )
+    }
 }

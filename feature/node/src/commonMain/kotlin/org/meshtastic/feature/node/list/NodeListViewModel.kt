@@ -19,13 +19,20 @@ package org.meshtastic.feature.node.list
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import org.koin.core.annotation.KoinViewModel
 import org.meshtastic.core.common.util.LocaleUnitsProvider
@@ -114,8 +121,8 @@ class NodeListViewModel(
         }
 
     // Three flows regardless of how many filters exist: the store hands back all of them as one value.
-    private val nodeFilter: Flow<NodeFilterState> =
-        combine(_nodeFilterText, nodeFilterPreferences.filters, unheardFilterAllowed) { text, prefs, unheardAllowed ->
+    private fun filterState(searchText: Flow<String>): Flow<NodeFilterState> =
+        combine(searchText, nodeFilterPreferences.filters, unheardFilterAllowed) { text, prefs, unheardAllowed ->
             NodeFilterState(
                 filterText = text,
                 includeUnknown = prefs.includeUnknown,
@@ -129,6 +136,29 @@ class NodeListViewModel(
                 excludeUnheard = prefs.excludeUnheard && unheardAllowed,
             )
         }
+
+    /** What the search field shows: every keystroke, at once. */
+    private val nodeFilter: Flow<NodeFilterState> = filterState(_nodeFilterText)
+
+    /**
+     * What the list is filtered by. Each search restarts a full-table query and every in-memory filter, so typing waits
+     * for a pause. The first value and an emptied field apply at once: neither is a word still being typed.
+     */
+    private val appliedNodeFilter: Flow<NodeFilterState> =
+        filterState(
+            flow {
+                // Per collection, so a list resubscribing after the screen comes back shows at once too.
+                var first = true
+                emitAll(
+                    _nodeFilterText.transformLatest { text ->
+                        if (text.isNotEmpty() && !first) delay(SEARCH_DEBOUNCE_MS)
+                        first = false
+                        emit(text)
+                    },
+                )
+            },
+        )
+            .distinctUntilChanged()
 
     // Re-read on every locale change: this ViewModel survives the configuration change one triggers, so a value
     // snapshotted at construction would keep showing the old units until the screen is rebuilt.
@@ -149,13 +179,21 @@ class NodeListViewModel(
             .stateInWhileSubscribed(initialValue = NodesUiState())
 
     val nodeList: StateFlow<List<Node>> =
-        combine(nodeFilter, nodeSortOption, ::Pair)
+        combine(appliedNodeFilter, nodeSortOption, ::Pair)
             .flatMapLatest { (filter, sort) -> getFilteredNodesUseCase.invoke(filter, sort) }
             .heardWhileUnsupported()
             .stateInWhileSubscribed(initialValue = emptyList())
 
+    /** Every row, read once and shared: the unfiltered list, the ignored count and the kept-node pruner all need it. */
+    private val allNodes: Flow<List<Node>> =
+        nodeRepository.getNodes().shareIn(viewModelScope, SharingStarted.WhileSubscribed(SHARE_STOP_MS), replay = 1)
+
     val unfilteredNodeList: StateFlow<List<Node>> =
-        nodeRepository.getNodes().heardWhileUnsupported().stateInWhileSubscribed(initialValue = emptyList())
+        allNodes.heardWhileUnsupported().stateInWhileSubscribed(initialValue = emptyList())
+
+    /** How many nodes the show-ignored toggle would add, for its label. */
+    val ignoredNodeCount: StateFlow<Int> =
+        allNodes.map { nodes -> nodes.count { it.isIgnored } }.stateInWhileSubscribed(initialValue = 0)
 
     /**
      * Presents every node as heard while the firmware cannot report the field. The database is normalized
@@ -198,7 +236,7 @@ class NodeListViewModel(
         // A kept node that is heard again leaves the kept set, so a later LoRa change offers it again. Reads the raw
         // rows, and only once they are authoritative: unfilteredNodeList shows every node heard until then.
         viewModelScope.launch {
-            combine(nodeRepository.getNodes(), unheardFilterAllowed, nodeFilterPreferences.keptUnheardNodes) {
+            combine(allNodes, unheardFilterAllowed, nodeFilterPreferences.keptUnheardNodes) {
                     nodes,
                     authoritative,
                     kept,
@@ -270,6 +308,8 @@ class NodeListViewModel(
 
     companion object {
         private const val KEY_FILTER_TEXT = "filter_text"
+        private const val SEARCH_DEBOUNCE_MS = 200L
+        private const val SHARE_STOP_MS = 5_000L
         private const val FLASHER_DEVICE_IMAGE_BASE_URL = "https://flasher.meshtastic.org/img/devices/"
     }
 }
