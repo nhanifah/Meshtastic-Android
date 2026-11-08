@@ -168,6 +168,14 @@ interface MeshLogDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnore(logs: List<MeshLog>)
 
+    /** The first keyset page of logs in primary-key order; [getLogsPageForMerge] continues from its last uuid. */
+    @Query("SELECT * FROM log ORDER BY uuid LIMIT :limit")
+    suspend fun getFirstLogsPageForMerge(limit: Int): List<MeshLog>
+
+    /** One keyset page of logs after [afterUuid] in primary-key order, so a merge never loads the whole table. */
+    @Query("SELECT * FROM log WHERE uuid > :afterUuid ORDER BY uuid LIMIT :limit")
+    suspend fun getLogsPageForMerge(afterUuid: String, limit: Int): List<MeshLog>
+
     @Query("DELETE FROM log")
     suspend fun deleteAll()
 

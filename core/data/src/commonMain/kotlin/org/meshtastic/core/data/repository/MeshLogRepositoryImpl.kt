@@ -199,9 +199,15 @@ open class MeshLogRepositoryImpl(
 
     // Writes go through withDb so they register with the cross-transport merge drain barrier (see DatabaseProvider).
 
-    /** Persists a new log entry to the database if logging is enabled in preferences. */
+    /**
+     * Persists a new log entry to the database if logging is enabled in preferences.
+     *
+     * Reads the persisted setting, not [MeshLogPrefs.loggingEnabled]: that StateFlow holds its default (`true`) until
+     * the store's first read completes, so a packet arriving during startup would be logged — position included — after
+     * the user turned logging off. Once loaded, DataStore serves this read from memory.
+     */
     override suspend fun insert(log: MeshLog) = withContext(dispatchers.io) {
-        if (!meshLogPrefs.loggingEnabled.value) return@withContext
+        if (!meshLogPrefs.awaitCleanupPolicy().loggingEnabled) return@withContext
         dbManager.withDb { it.meshLogDao().insert(log.asEntity()) }
         Unit
     }
@@ -275,6 +281,9 @@ open class MeshLogRepositoryImpl(
      *
      * Each batch is its own [DatabaseProvider.withDb] call and write transaction, so writers queued on the database run
      * between batches and cancellation stops the pass at a batch boundary.
+     *
+     * The policy covers every device's audit log, not only the connected one (DB-12): the databases of devices that are
+     * not connected are pruned the same way through [DatabaseProvider.forEachInactiveDeviceDb].
      */
     override suspend fun deleteLogsOlderThan(retentionDays: Int) = withContext(dispatchers.io) {
         val window = MeshLogRetention.windowOrNull(retentionDays) ?: return@withContext
@@ -284,6 +293,12 @@ open class MeshLogRepositoryImpl(
                 dbManager.withDb { it.meshLogDao().deleteOlderThan(cutoffTime, RETENTION_DELETE_BATCH_SIZE) } ?: 0
             yield()
         } while (deleted == RETENTION_DELETE_BATCH_SIZE)
+        dbManager.forEachInactiveDeviceDb { db ->
+            do {
+                val deleted = db.meshLogDao().deleteOlderThan(cutoffTime, RETENTION_DELETE_BATCH_SIZE)
+                yield()
+            } while (deleted == RETENTION_DELETE_BATCH_SIZE)
+        }
     }
 
     companion object {
