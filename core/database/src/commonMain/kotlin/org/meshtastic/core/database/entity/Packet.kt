@@ -124,6 +124,7 @@ private fun ReactionEntity.belongsTo(packet: Packet): Boolean {
         Index(value = ["filtered"]),
         Index(value = ["read"]),
         Index(value = ["status", "received_time"]),
+        Index(value = ["sfpp_prefix"]),
     ],
 )
 data class Packet(
@@ -159,7 +160,25 @@ data class Packet(
         set(value) {
             field = value
         }
+
+    /** Indexed lookup key for [sfpp_hash]; derived on every write like [status]. See [sfppPrefixOf]. */
+    @ColumnInfo(name = "sfpp_prefix")
+    var sfppPrefix: ByteString? = null
+        get() = sfppPrefixOf(sfpp_hash)
+        set(value) {
+            field = value
+        }
 }
+
+/** Bytes of an SF++ hash that a status-by-hash event is matched on. */
+const val SFPP_PREFIX_BYTES = 8
+
+/**
+ * The first [SFPP_PREFIX_BYTES] of [hash], as SQL's `substr(hash, 1, 8)` returns them, so a lookup can compare an
+ * indexed column instead of computing `substr` for every row.
+ */
+fun sfppPrefixOf(hash: ByteString?): ByteString? =
+    hash?.let { if (it.size <= SFPP_PREFIX_BYTES) it else it.substring(0, SFPP_PREFIX_BYTES) }
 
 @Suppress("ConstructorParameterNaming")
 @Entity(tableName = "contact_settings")
@@ -189,7 +208,7 @@ data class ContactSettings(
 @Entity(
     tableName = "reactions",
     primaryKeys = ["myNodeNum", "reply_id", "user_id", "emoji"],
-    indices = [Index(value = ["reply_id"]), Index(value = ["packet_id"])],
+    indices = [Index(value = ["reply_id"]), Index(value = ["packet_id"]), Index(value = ["sfpp_prefix"])],
 )
 data class ReactionEntity(
     @ColumnInfo(name = "myNodeNum", defaultValue = "0") val myNodeNum: Int = 0,
@@ -215,7 +234,15 @@ data class ReactionEntity(
     /** Rows written before schema 67 read as not via MQTT, with a null transport. */
     @ColumnInfo(name = "via_mqtt", defaultValue = "0") val viaMqtt: Boolean = false,
     @ColumnInfo(name = "transport_mechanism") val transportMechanism: Int? = null,
-)
+) {
+    /** Indexed lookup key for [sfpp_hash], derived on every write. See [sfppPrefixOf]. */
+    @ColumnInfo(name = "sfpp_prefix")
+    var sfppPrefix: ByteString? = null
+        get() = sfppPrefixOf(sfpp_hash)
+        set(value) {
+            field = value
+        }
+}
 
 suspend fun ReactionEntity.toReaction(getNode: suspend (userId: String?) -> Node?): Reaction {
     val user = getNode(userId)?.user ?: org.meshtastic.proto.User.Builder().also { wb -> wb.id = userId }.build()

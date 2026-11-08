@@ -723,12 +723,13 @@ class MeshtasticDatabaseMigrationTest {
     }
 
     /**
-     * [MeshtasticDatabase.MIGRATION_67_68] adds `packet.status` in place and fills it from the status name inside each
-     * row's JSON, so the send queue can be read through an index on the very first launch after the upgrade. Rows keep
-     * their rowids (no rebuild under `packet_fts`), and a missing or unrecognized status reads as UNKNOWN.
+     * [MeshtasticDatabase.MIGRATION_67_68] adds its query columns in place and backfills them, so the hot lookups use
+     * their indexes on the very first launch after the upgrade: `packet.status` from the status name inside each row's
+     * JSON (a missing or unrecognized one reads as UNKNOWN), and `sfpp_prefix` on `packet` and `reactions` from
+     * `sfpp_hash`. Rows keep their rowids, because `packet` is never rebuilt under `packet_fts`.
      */
     @Test
-    fun packetStatusColumnBackfilledFromStoredJson() = runTest {
+    fun queryColumnsBackfilledInPlace() = runTest {
         helper.createDatabase(QUERY_COLUMNS_FROM_VERSION).use { connection ->
             val statuses = listOf("\"QUEUED\"", "\"ENROUTE\"", "\"RECEIVED\"", "null", "\"SOMETHING_NEW\"")
             statuses.forEachIndexed { index, status ->
@@ -739,8 +740,12 @@ class MeshtasticDatabaseMigrationTest {
                 )
             }
             connection.execSQL(
-                "INSERT INTO packet (uuid, myNodeNum, port_num, contact_key, received_time, data) VALUES " +
-                    "(50, 7, 1, '0^all', 2000, '{\"bytes\":null,\"dataType\":1}')",
+                "INSERT INTO packet (uuid, myNodeNum, port_num, contact_key, received_time, data, sfpp_hash) VALUES " +
+                    "(50, 7, 1, '0^all', 2000, '{\"bytes\":null,\"dataType\":1}', x'0102030405060708090A0B0C')",
+            )
+            connection.execSQL(
+                "INSERT INTO reactions (myNodeNum, reply_id, user_id, emoji, timestamp, sfpp_hash) " +
+                    "VALUES (7, 1001, '!0000abcd', '👍', 5000, x'0A0B0C')",
             )
         }
 
@@ -758,6 +763,17 @@ class MeshtasticDatabaseMigrationTest {
             val queuePlan = queryPlan(connection, "SELECT * FROM packet WHERE status = 2 ORDER BY received_time")
             assertTrue(queuePlan.any { "index_packet_status_received_time" in it }, queuePlan.toString())
             assertTrue(queuePlan.none { "TEMP B-TREE" in it }, queuePlan.toString())
+
+            // The SF++ lookup key is the hash's first 8 bytes; a shorter hash is kept whole, as substr() returns it.
+            assertEquals(
+                listOf("", "", "", "", "", "0102030405060708"),
+                queryColumn(connection, "SELECT hex(sfpp_prefix) $byTime"),
+            )
+            assertEquals(listOf("0A0B0C"), queryColumn(connection, "SELECT hex(sfpp_prefix) FROM reactions"))
+            for (table in listOf("packet", "reactions")) {
+                val plan = queryPlan(connection, "SELECT * FROM $table WHERE sfpp_prefix = x'0102030405060708'")
+                assertTrue(plan.any { "index_${table}_sfpp_prefix" in it }, plan.toString())
+            }
         }
     }
 

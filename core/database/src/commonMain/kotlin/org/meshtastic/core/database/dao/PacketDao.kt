@@ -491,12 +491,18 @@ interface PacketDao {
     )
     suspend fun findPacketsWithId(packetId: Int): List<Packet>
 
-    @Transaction
+    /**
+     * The packet whose SF++ hash shares [hash]'s 8-byte prefix, served by `index_packet_sfpp_prefix`. Two rows can share
+     * a prefix (a duplicate row, or a cross-transport merge), so the newest one wins rather than whichever SQLite meets
+     * first.
+     */
     @Query(
         """
-        SELECT * FROM packet 
+        SELECT * FROM packet
         WHERE (myNodeNum = 0 OR myNodeNum = (SELECT myNodeNum FROM my_node))
-        AND substr(sfpp_hash, 1, 8) = substr(:hash, 1, 8)
+        AND sfpp_prefix = substr(:hash, 1, 8)
+        ORDER BY received_time DESC, uuid DESC
+        LIMIT 1
         """,
     )
     suspend fun findPacketBySfppHash(hash: ByteString): Packet?
@@ -686,12 +692,14 @@ interface PacketDao {
     )
     suspend fun getReactionsByStatus(status: MessageStatus): List<ReactionEntity>
 
-    @Transaction
+    /** Reaction counterpart of [findPacketBySfppHash], served by `index_reactions_sfpp_prefix`; newest wins. */
     @Query(
         """
-        SELECT * FROM reactions 
+        SELECT * FROM reactions
         WHERE (myNodeNum = 0 OR myNodeNum = (SELECT myNodeNum FROM my_node))
-        AND substr(sfpp_hash, 1, 8) = substr(:hash, 1, 8)
+        AND sfpp_prefix = substr(:hash, 1, 8)
+        ORDER BY timestamp DESC, rowid DESC
+        LIMIT 1
         """,
     )
     suspend fun findReactionBySfppHash(hash: ByteString): ReactionEntity?

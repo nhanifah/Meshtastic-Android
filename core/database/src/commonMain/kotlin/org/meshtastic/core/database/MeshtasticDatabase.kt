@@ -65,6 +65,7 @@ import org.meshtastic.core.database.entity.Packet
 import org.meshtastic.core.database.entity.PacketFts
 import org.meshtastic.core.database.entity.QuickChatAction
 import org.meshtastic.core.database.entity.ReactionEntity
+import org.meshtastic.core.database.entity.SFPP_PREFIX_BYTES
 import org.meshtastic.core.database.entity.TracerouteNodePositionEntity
 import org.meshtastic.core.model.MessageStatus
 
@@ -278,6 +279,8 @@ abstract class MeshtasticDatabase : RoomDatabase() {
          * - `packet.status` mirrors `data.status` from the stored JSON, so the send queue reads `WHERE status = ?`
          *   instead of decoding every packet. `status` is serialized by enum name; a missing or unknown name is
          *   `UNKNOWN` (0), as [Converters.intToMessageStatus] reads it.
+         * - `packet.sfpp_prefix` and `reactions.sfpp_prefix` hold `substr(sfpp_hash, 1, 8)`, the key an SF++ status
+         *   event is matched on, so that lookup is an index seek instead of a `substr` over every row.
          */
         internal val MIGRATION_67_68: Migration =
             object : Migration(67, 68) {
@@ -291,6 +294,16 @@ abstract class MeshtasticDatabase : RoomDatabase() {
                         "CREATE INDEX IF NOT EXISTS `index_packet_status_received_time` " +
                             "ON `packet` (`status`, `received_time`)",
                     )
+                    for (table in listOf("packet", "reactions")) {
+                        connection.execSQL("ALTER TABLE `$table` ADD COLUMN `sfpp_prefix` BLOB")
+                        connection.execSQL(
+                            "UPDATE `$table` SET `sfpp_prefix` = substr(`sfpp_hash`, 1, $SFPP_PREFIX_BYTES) " +
+                                "WHERE `sfpp_hash` IS NOT NULL",
+                        )
+                        connection.execSQL(
+                            "CREATE INDEX IF NOT EXISTS `index_${table}_sfpp_prefix` ON `$table` (`sfpp_prefix`)",
+                        )
+                    }
                 }
             }
 
