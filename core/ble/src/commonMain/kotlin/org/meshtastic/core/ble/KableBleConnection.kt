@@ -199,7 +199,7 @@ class KableBleConnection(private val scope: CoroutineScope, private val loggingC
                         Logger.w {
                             "[${device.address.anonymize()}] autoConnect also failed; deferring to outer reconnect loop"
                         }
-                        _connectionState.emit(BleConnectionState.Disconnected(DisconnectReason.ConnectionFailed))
+                        _connectionState.emit(BleConnectionState.Disconnected(DisconnectReason.ConnectionFailed(e)))
                         throw e
                     }
                     Logger.d { "[${device.address.anonymize()}] Direct connect failed, falling back to autoConnect" }
@@ -212,7 +212,7 @@ class KableBleConnection(private val scope: CoroutineScope, private val loggingC
         // would have kept iterating; the bounded loop defers to the outer reconnect policy.
         // Guard against false-positive Connected by verifying state here.
         if (p.state.value !is State.Connected) {
-            _connectionState.emit(BleConnectionState.Disconnected(DisconnectReason.ConnectionFailed))
+            _connectionState.emit(BleConnectionState.Disconnected(DisconnectReason.ConnectionFailed()))
             throw NotConnectedException(
                 "Failed to establish connection after bounded attempts (state=${p.state.value})",
             )

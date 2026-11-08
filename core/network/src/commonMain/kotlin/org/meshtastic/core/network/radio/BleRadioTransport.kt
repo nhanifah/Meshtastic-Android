@@ -54,6 +54,7 @@ import org.meshtastic.core.ble.DisconnectReason
 import org.meshtastic.core.ble.MeshtasticBleConstants.SERVICE_UUID
 import org.meshtastic.core.ble.MeshtasticRadioProfile
 import org.meshtastic.core.ble.classifyBleException
+import org.meshtastic.core.ble.isBlePermissionFailure
 import org.meshtastic.core.ble.retryBleOperation
 import org.meshtastic.core.ble.toMeshtasticRadioProfile
 import org.meshtastic.core.common.util.nowMillis
@@ -276,7 +277,8 @@ class BleRadioTransport(
                     } catch (e: Exception) {
                         val failureTime = (nowMillis - connectionStartTime).milliseconds
                         Logger.w(e) { "[${address.anonymize()}] Failed to connect after $failureTime" }
-                        BleReconnectPolicy.Outcome.Failed(e)
+                        // A revoked permission fails every retry identically; give up and tell the user (TR-06).
+                        BleReconnectPolicy.Outcome.Failed(e, isPermanent = e.isBlePermissionFailure())
                     }
                 },
                 onTransientDisconnect = { error ->
@@ -363,7 +365,9 @@ class BleRadioTransport(
         val state = bleConnection.connectAndAwait(device, CONNECTION_TIMEOUT)
 
         if (state !is BleConnectionState.Connected) {
-            throw RadioNotConnectedException("Failed to connect to device at address ${address.anonymize()}")
+            // Keep the platform cause so the attempt can be classified (a SecurityException is permanent).
+            val cause = ((state as? BleConnectionState.Disconnected)?.reason as? DisconnectReason.ConnectionFailed)?.cause
+            throw RadioNotConnectedException("Failed to connect to device at address ${address.anonymize()}", cause)
         }
 
         // GATT cache invalidation has two triggers, both repaired the same way — refresh the platform's cached
@@ -977,6 +981,9 @@ class BleRadioTransport(
     }
 
     private fun Throwable.toDisconnectReason(): Pair<Boolean, String> {
+        if (isBlePermissionFailure()) {
+            return true to "Bluetooth permission denied; grant it and reconnect"
+        }
         classifyBleException()?.let {
             return it.isPermanent to it.message
         }

@@ -49,8 +49,13 @@ class BleReconnectPolicy(
         /** Connection attempt succeeded and then eventually disconnected. */
         data class Disconnected(val wasStable: Boolean, val wasIntentional: Boolean) : Outcome
 
-        /** Connection attempt failed with an exception. */
-        data class Failed(val error: Throwable) : Outcome
+        /**
+         * Connection attempt failed with an exception.
+         *
+         * @param isPermanent the failure cannot resolve by retrying (e.g. a revoked Bluetooth permission), so the
+         *   policy gives up at once instead of backing off forever.
+         */
+        data class Failed(val error: Throwable, val isPermanent: Boolean = false) : Outcome
     }
 
     /** Action the caller should take after the policy processes an outcome. */
@@ -99,6 +104,7 @@ class BleReconnectPolicy(
 
         is Outcome.Failed -> {
             consecutiveFailures++
+            if (outcome.isPermanent) return Action.GiveUp
             Logger.w { "Connection failed (consecutive failures: $consecutiveFailures)" }
             evaluateFailure()
         }
@@ -158,7 +164,12 @@ class BleReconnectPolicy(
                 }
 
                 is Action.GiveUp -> {
-                    Logger.e { "Giving up after $consecutiveFailures consecutive failures" }
+                    if ((outcome as? Outcome.Failed)?.isPermanent == true) {
+                        // A user-fixable condition (e.g. revoked permission), not a defect: warn, don't report.
+                        Logger.w(lastError) { "Giving up: connection failure is permanent" }
+                    } else {
+                        Logger.e { "Giving up after $consecutiveFailures consecutive failures" }
+                    }
                     onPermanentDisconnect(lastError)
                     return
                 }

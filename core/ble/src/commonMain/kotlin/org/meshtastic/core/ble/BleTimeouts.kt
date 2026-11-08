@@ -49,8 +49,9 @@ internal suspend fun connectWithin(timeout: Duration, connect: suspend () -> Uni
     BleConnectionState.Disconnected(DisconnectReason.Timeout)
 } catch (e: CancellationException) {
     throw e
-} catch (_: Exception) {
-    BleConnectionState.Disconnected(DisconnectReason.ConnectionFailed)
+} catch (e: Exception) {
+    // Keep the cause: a permission failure must be told apart from a transient GATT error (TR-06).
+    BleConnectionState.Disconnected(DisconnectReason.ConnectionFailed(e))
 }
 
 /**

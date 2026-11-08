@@ -86,7 +86,7 @@ class KableStateMappingTest {
 
     @Test
     fun `Failed maps to ConnectionFailed`() {
-        assertEquals(DisconnectReason.ConnectionFailed, State.Disconnected.Status.Failed.toDisconnectReason())
+        assertEquals(DisconnectReason.ConnectionFailed(), State.Disconnected.Status.Failed.toDisconnectReason())
     }
 
     @Test
@@ -117,20 +117,20 @@ class KableStateMappingTest {
 
     @Test
     fun `L2CapFailure maps to ConnectionFailed`() {
-        assertEquals(DisconnectReason.ConnectionFailed, State.Disconnected.Status.L2CapFailure.toDisconnectReason())
+        assertEquals(DisconnectReason.ConnectionFailed(), State.Disconnected.Status.L2CapFailure.toDisconnectReason())
     }
 
     @Test
     fun `ConnectionLimitReached maps to ConnectionFailed`() {
         assertEquals(
-            DisconnectReason.ConnectionFailed,
+            DisconnectReason.ConnectionFailed(),
             State.Disconnected.Status.ConnectionLimitReached.toDisconnectReason(),
         )
     }
 
     @Test
     fun `UnknownDevice maps to ConnectionFailed`() {
-        assertEquals(DisconnectReason.ConnectionFailed, State.Disconnected.Status.UnknownDevice.toDisconnectReason())
+        assertEquals(DisconnectReason.ConnectionFailed(), State.Disconnected.Status.UnknownDevice.toDisconnectReason())
     }
 
     @Test

@@ -58,6 +58,18 @@ class BleTimeoutsTest {
         assertFalse(continuedAfterConnect, "the caller's code must not keep running after its timeout fired")
     }
 
+    @Test
+    fun `connect failure keeps its cause`() = runTest {
+        val failure = IllegalStateException("GATT 133")
+
+        val state = connectWithin(10.seconds) { throw failure }
+
+        val reason = assertIs<DisconnectReason.ConnectionFailed>(assertIs<BleConnectionState.Disconnected>(state).reason)
+        // Compare type and message: coroutine stack-trace recovery may hand back a copy of the exception.
+        val cause = assertIs<IllegalStateException>(reason.cause)
+        assertEquals(failure.message, cause.message)
+    }
+
     // endregion
 
     // region CC-02: a hung service discovery is a retryable failure, not a silent cancellation
