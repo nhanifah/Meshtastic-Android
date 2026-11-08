@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
@@ -214,6 +215,10 @@ class MessageViewModel(
             val includeFiltered = showFiltered || filteringDisabled
             contactKey to includeFiltered
         }
+            // The settings table also holds every conversation's draft and read marker, so it emits on each debounced
+            // keystroke and each mark-as-read. Only the two values above change what the pager loads; anything else
+            // reaching flatMapLatest would build a new Pager, reload from the database and drop the scroll position.
+            .distinctUntilChanged()
             .flatMapLatest { (contactKey, includeFiltered) ->
                 packetRepository.getMessagesFromPaged(contactKey, includeFiltered, ::getNode)
             }

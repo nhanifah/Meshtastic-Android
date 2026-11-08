@@ -30,7 +30,10 @@ import dev.mokkery.verify.VerifyMode
 import dev.mokkery.verifySuspend
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import androidx.paging.PagingData
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -419,6 +422,33 @@ class MessageViewModelTest {
         // miss a cancel that lands a moment later. Wait for the IO work to have had its chance, then assert.
         eventually { verifySuspend { packetRepository.updateLastReadMessage(contact, 1L, 1000L) } }
         verifySuspend(mode = VerifyMode.not) { meshNotificationManager.cancelMessageNotification(contact) }
+    }
+
+    @Test
+    fun testDraftAndReadMarkerWritesDoNotRebuildThePager() = runTest(testDispatcher) {
+        val contact = "0!12345678"
+        var pagerBuilds = 0
+        every { packetRepository.getMessagesFromPaged(any<String>(), any<Boolean>(), any()) } calls
+            {
+                pagerBuilds++
+                flowOf(PagingData.empty())
+            }
+        backgroundScope.launch { viewModel.getMessagesFromPaged(contact).collect {} }
+        advanceUntilIdle()
+        assertEquals(1, pagerBuilds)
+
+        // The settings table also stores the draft and the read marker; neither changes what the pager loads.
+        repeat(10) { i ->
+            contactSettingsFlow.value =
+                mapOf(contact to ContactSettings(contactKey = contact, draft = "draft $i", lastReadMessageUuid = i.toLong()))
+            advanceUntilIdle()
+        }
+        assertEquals(1, pagerBuilds)
+
+        // Toggling per-contact filtering does change the query, so it must still rebuild once.
+        contactSettingsFlow.value = mapOf(contact to ContactSettings(contactKey = contact, filteringDisabled = true))
+        advanceUntilIdle()
+        assertEquals(2, pagerBuilds)
     }
 
     @Test
