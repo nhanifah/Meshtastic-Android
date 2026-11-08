@@ -20,6 +20,7 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.PagingSource
+import androidx.paging.PagingState
 import androidx.paging.map
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
@@ -321,19 +322,17 @@ class PacketRepositoryImpl(private val dbManager: DatabaseProvider, private val 
             enablePlaceholders = false,
             initialLoadSize = MESSAGES_PAGE_SIZE,
         ),
-        pagingSourceFactory = { pagingSource(dbManager.currentDb.value.packetDao()) },
+        pagingSourceFactory = {
+            val dao = dbManager.currentDb.value.packetDao()
+            ReplyParentPagingSource(pagingSource(dao)) { page -> batchGetReplyParents(dao, page.replyIds(), contactKey) }
+        },
     )
         .flow
         .map { pagingData ->
             val cachedGetNode = memoize(getNode)
-            val replyCache = mutableMapOf<Int, PacketEntity?>()
-            pagingData.map { packet ->
+            pagingData.map { (packet, parent) ->
                 val message = packet.toMessage(cachedGetNode)
-                val replyId = message.replyId?.takeIf { it != 0 }
-                val originalMessage =
-                    replyId
-                        ?.let { id -> replyCache.getOrPut(id) { getReplyParent(id, contactKey) } }
-                        ?.toMessage(cachedGetNode)
+                val originalMessage = parent?.toMessage(cachedGetNode)
                 if (originalMessage != null) message.copy(originalMessage = originalMessage) else message
             }
         }
@@ -420,9 +419,6 @@ class PacketRepositoryImpl(private val dbManager: DatabaseProvider, private val 
 
     override suspend fun getPacketByPersistedId(id: PersistedPacketId): DataPacket? =
         dbManager.withReadDb { it.packetDao().getPacketByPersistedId(id.myNodeNum, id.uuid) }?.data
-
-    private suspend fun getReplyParent(packetId: Int, contactKey: String) =
-        dbManager.withReadDb { it.packetDao().getPacketsByPacketIdAndContact(packetId, contactKey) }.singleOrNull()
 
     private suspend fun batchGetReplyParents(
         dao: PacketDao,
@@ -705,4 +701,68 @@ class PacketRepositoryImpl(private val dbManager: DatabaseProvider, private val 
         private const val MAX_CHANNEL_PREFIX_DIGIT = 9
         private const val MESSAGES_PAGE_SIZE = 50
     }
+}
+
+private fun List<PacketEntity>.replyIds(): List<Int> =
+    mapNotNull { it.packet.data.replyId?.takeIf { id -> id != 0 } }.distinct()
+
+/**
+ * Room's message [PagingSource] with each page's reply parents fetched in one batch while the page loads, from the same
+ * database. Resolving parents per item in `PagingData.map` issued one lookup per reply on the single-connection pool.
+ * Invalidation is shared both ways, so a write to `packet` refreshes the page and its parents together.
+ */
+private class ReplyParentPagingSource(
+    private val delegate: PagingSource<Int, PacketEntity>,
+    private val loadParents: suspend (List<PacketEntity>) -> Map<Int, PacketEntity>,
+) : PagingSource<Int, Pair<PacketEntity, PacketEntity?>>() {
+    init {
+        delegate.registerInvalidatedCallback(::invalidate)
+        registerInvalidatedCallback(delegate::invalidate)
+    }
+
+    override val jumpingSupported: Boolean
+        get() = delegate.jumpingSupported
+
+    override val keyReuseSupported: Boolean
+        get() = delegate.keyReuseSupported
+
+    override fun getRefreshKey(state: PagingState<Int, Pair<PacketEntity, PacketEntity?>>): Int? =
+        delegate.getRefreshKey(
+            PagingState(
+                pages =
+                state.pages.map { page ->
+                    LoadResult.Page(
+                        data = page.data.map { it.first },
+                        prevKey = page.prevKey,
+                        nextKey = page.nextKey,
+                        itemsBefore = page.itemsBefore,
+                        itemsAfter = page.itemsAfter,
+                    )
+                },
+                anchorPosition = state.anchorPosition,
+                config = state.config,
+                leadingPlaceholderCount = 0,
+            ),
+        )
+
+    override suspend fun load(params: LoadParams<Int>): LoadResult<Int, Pair<PacketEntity, PacketEntity?>> =
+        when (val result = delegate.load(params)) {
+            is LoadResult.Page -> {
+                val parents = loadParents(result.data)
+                LoadResult.Page(
+                    data =
+                    result.data.map { packet ->
+                        packet to packet.packet.data.replyId?.takeIf { it != 0 }?.let { parents[it] }
+                    },
+                    prevKey = result.prevKey,
+                    nextKey = result.nextKey,
+                    itemsBefore = result.itemsBefore,
+                    itemsAfter = result.itemsAfter,
+                )
+            }
+
+            is LoadResult.Error -> LoadResult.Error(result.throwable)
+
+            is LoadResult.Invalid -> LoadResult.Invalid()
+        }
 }
