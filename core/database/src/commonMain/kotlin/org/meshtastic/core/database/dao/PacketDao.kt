@@ -309,15 +309,6 @@ interface PacketDao {
     )
     fun getMessagesFromPaged(contact: String): PagingSource<Int, PacketEntity>
 
-    @Query(
-        """
-    SELECT * FROM packet
-    WHERE (myNodeNum = 0 OR myNodeNum = (SELECT myNodeNum FROM my_node))
-        AND data = :data
-    """,
-    )
-    suspend fun findDataPacket(data: DataPacket): Packet?
-
     @Query("DELETE FROM packet WHERE uuid in (:uuidList)")
     suspend fun deletePackets(uuidList: List<Long>)
 
@@ -481,15 +472,6 @@ interface PacketDao {
             ?.let { update(it.copy(data = new, packetId = id)) }
     }
 
-    @Query(
-        """
-    SELECT data FROM packet
-    WHERE (myNodeNum = 0 OR myNodeNum = (SELECT myNodeNum FROM my_node))
-    ORDER BY received_time ASC
-    """,
-    )
-    suspend fun getDataPackets(): List<DataPacket>
-
     @Transaction
     @Query(
         """
@@ -558,16 +540,6 @@ interface PacketDao {
         """
         SELECT * FROM packet
         WHERE packet_id IN (:packetIds)
-        AND (myNodeNum = 0 OR myNodeNum = (SELECT myNodeNum FROM my_node))
-        """,
-    )
-    suspend fun getPacketsByPacketIds(packetIds: List<Int>): List<PacketEntity>
-
-    @Transaction
-    @Query(
-        """
-        SELECT * FROM packet
-        WHERE packet_id IN (:packetIds)
         AND contact_key = :contactKey
         AND (myNodeNum = 0 OR myNodeNum = (SELECT myNodeNum FROM my_node))
         """,
@@ -609,25 +581,6 @@ interface PacketDao {
         """,
     )
     suspend fun getPacketsWithStatus(status: MessageStatus): List<Packet>
-
-    // Fetches all DataPackets for the current node, ordered by time.
-    @Query(
-        """
-    SELECT data FROM packet
-    WHERE (myNodeNum = 0 OR myNodeNum = (SELECT myNodeNum FROM my_node))
-    ORDER BY received_time ASC
-    """,
-    )
-    suspend fun getAllDataPackets(): List<DataPacket>
-
-    @Query(
-        """
-        SELECT * FROM packet
-        WHERE (myNodeNum = 0 OR myNodeNum = (SELECT myNodeNum FROM my_node))
-        ORDER BY received_time ASC
-        """,
-    )
-    suspend fun getAllPersistedPackets(): List<Packet>
 
     @Query(
         """
@@ -825,9 +778,6 @@ interface PacketDao {
         """,
     )
     fun getMessagesFromPaged(contact: String, includeFiltered: Boolean): PagingSource<Int, PacketEntity>
-
-    @Query("SELECT filtering_disabled FROM contact_settings WHERE contact_key = :contact")
-    suspend fun getContactFilteringDisabled(contact: String): Boolean?
 
     @Transaction
     suspend fun setContactFilteringDisabled(contact: String, disabled: Boolean) {

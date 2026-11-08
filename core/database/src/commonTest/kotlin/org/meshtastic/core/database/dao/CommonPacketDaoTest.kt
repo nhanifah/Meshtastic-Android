@@ -415,7 +415,7 @@ abstract class CommonPacketDaoTest {
                 ),
             )
         packetDao.insert(queuedPacket)
-        val queued = packetDao.getAllDataPackets().filter { it.status == MessageStatus.QUEUED }
+        val queued = packetDao.getPacketsWithStatus(MessageStatus.QUEUED).map { it.data }
         assertNotNull(queued)
         assertEquals(1, queued.size)
         assertEquals("Queued", queued.first().text)
@@ -559,7 +559,8 @@ abstract class CommonPacketDaoTest {
             )
         }
 
-        val fetched = packetIds.chunked(chunkSize).flatMap { packetDao.getPacketsByPacketIds(it) }
+        val fetched =
+            packetIds.chunked(chunkSize).flatMap { packetDao.getPacketsByPacketIdsAndContact(it, contactKey) }
         assertEquals(totalPackets, fetched.size)
         assertEquals(packetIds.toSet(), fetched.map { it.packet.packetId }.toSet())
     }

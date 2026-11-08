@@ -48,12 +48,12 @@ class PacketStatusQueryBenchmarkTest {
         }
 
         repeat(WARMUP_ROUNDS) {
-            dao.getAllPersistedPackets()
+            dao.getAllPacketsSnapshot()
             dao.getPacketsWithStatus(MessageStatus.QUEUED)
         }
         val (scanned, scanTime) =
             measureTimedValue {
-                dao.getAllPersistedPackets().filter { it.data.status == MessageStatus.QUEUED }
+                dao.getAllPacketsSnapshot().filter { it.data.status == MessageStatus.QUEUED }
             }
         val (indexed, indexTime) = measureTimedValue { dao.getPacketsWithStatus(MessageStatus.QUEUED) }
 
