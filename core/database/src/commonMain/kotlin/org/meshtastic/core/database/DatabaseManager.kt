@@ -1937,6 +1937,9 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
          */
         private const val WRITER_DRAIN_TIMEOUT_MS = 5_000L
         private const val WRITER_GATE_TIMEOUT_MS = 30_000L
+
+        /** Upper bound on [forEachInactiveDeviceDb]'s work per database while it holds the manager mutex. */
+        private const val MAINTENANCE_PER_DB_TIMEOUT_MS = 30_000L
         val DB_TERMS = listOf("pool", "database", "connection", "sqlite")
 
         private const val SQLITE_BUSY_PHRASE = "database is locked"
@@ -2061,6 +2064,46 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
                 it == DatabaseConstants.DEFAULT_DB_NAME
         }
     }
+
+    /**
+     * Visits each inactive device database under [mutex], one at a time, so no switch, eviction, merge or retirement
+     * can open, move or delete it while [block] runs; the lock is released between databases. Open pools are reused;
+     * a file without one gets a pool for the call, closed afterwards. Detached and retired databases are skipped, and
+     * a database whose open or [block] fails is logged and skipped (an unopenable one is left for its next switch).
+     */
+    @Suppress("TooGenericExceptionCaught")
+    override suspend fun forEachInactiveDeviceDb(block: suspend (MeshtasticDatabase) -> Unit) = withManagerOperation {
+        val names = mutex.withLock { (openDeviceDbNamesLocked() + deviceDbNamesLocked()).distinct() }
+        for (name in names) {
+            currentCoroutineContext().ensureActive()
+            mutex.withLock {
+                checkOpen()
+                val skip =
+                    name == currentDbName ||
+                        name in logicallyRetired ||
+                        detachedDatabases.any { it.dbName == name } ||
+                        (dbCache[name] == null && !dbFileExistsFor(name))
+                if (skip) return@withLock
+                val cached = dbCache[name]
+                var opened: MeshtasticDatabase? = null
+                try {
+                    val db = cached ?: withContext(dispatchers.io) { newDatabase(name) }.also { opened = it }
+                    // The switch path waits on this lock, so a wedged pool must not hold it for good. Work stopped
+                    // here resumes on the next pass: callers commit in batches.
+                    withTimeoutOrNull(MAINTENANCE_PER_DB_TIMEOUT_MS) { block(db) }
+                        ?: Logger.w { "Maintenance on device DB ${anonymizeDbName(name)} timed out; resumes next pass" }
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (failure: Exception) {
+                    Logger.w(failure) { "Maintenance skipped device DB ${anonymizeDbName(name)}" }
+                } finally {
+                    opened?.let { closeUnpublishedDatabase(name, it) }
+                }
+            }
+        }
+    }
+
+    private fun dbFileExistsFor(dbName: String): Boolean = getFileSystem().exists(databaseFileFor(dbName))
 
     /** Device databases with an open pool in [dbCache], excluding retired/legacy/default. Caller holds [mutex]. */
     private fun openDeviceDbNamesLocked(): List<String> = dbCache.keys.filterNot {

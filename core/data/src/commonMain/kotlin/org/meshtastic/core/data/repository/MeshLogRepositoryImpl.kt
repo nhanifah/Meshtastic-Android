@@ -281,6 +281,9 @@ open class MeshLogRepositoryImpl(
      *
      * Each batch is its own [DatabaseProvider.withDb] call and write transaction, so writers queued on the database run
      * between batches and cancellation stops the pass at a batch boundary.
+     *
+     * The policy covers every device's audit log, not only the connected one (DB-12): the databases of devices that are
+     * not connected are pruned the same way through [DatabaseProvider.forEachInactiveDeviceDb].
      */
     override suspend fun deleteLogsOlderThan(retentionDays: Int) = withContext(dispatchers.io) {
         val window = MeshLogRetention.windowOrNull(retentionDays) ?: return@withContext
@@ -290,6 +293,12 @@ open class MeshLogRepositoryImpl(
                 dbManager.withDb { it.meshLogDao().deleteOlderThan(cutoffTime, RETENTION_DELETE_BATCH_SIZE) } ?: 0
             yield()
         } while (deleted == RETENTION_DELETE_BATCH_SIZE)
+        dbManager.forEachInactiveDeviceDb { db ->
+            do {
+                val deleted = db.meshLogDao().deleteOlderThan(cutoffTime, RETENTION_DELETE_BATCH_SIZE)
+                yield()
+            } while (deleted == RETENTION_DELETE_BATCH_SIZE)
+        }
     }
 
     companion object {
