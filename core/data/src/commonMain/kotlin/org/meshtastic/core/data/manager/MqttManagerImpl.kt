@@ -18,11 +18,14 @@ package org.meshtastic.core.data.manager
 
 import co.touchlab.kermit.Logger
 import co.touchlab.kermit.Severity
+import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.launchIn
@@ -30,6 +33,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import org.koin.core.annotation.Single
 import org.meshtastic.core.common.di.ServiceScope
+import org.meshtastic.core.common.util.nowMillis
 import org.meshtastic.core.common.util.safeCatchingAll
 import org.meshtastic.core.model.MqttConnectionState
 import org.meshtastic.core.model.MqttProbeStatus
@@ -59,6 +63,9 @@ import org.meshtastic.mqtt.transport.tcp.TcpTransportFactory
 import org.meshtastic.mqtt.transport.ws.WebSocketTransportFactory
 import org.meshtastic.proto.MqttClientProxyMessage
 import org.meshtastic.proto.ToRadio
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
 @Single
@@ -73,6 +80,20 @@ class MqttManagerImpl(
     private val _proxyActive = MutableStateFlow(false)
 
     override val proxyActive: StateFlow<Boolean> = _proxyActive.asStateFlow()
+
+    private val downlinkDropCount = atomic(0)
+    private val lastDropReportMillis = atomic<Long?>(null)
+    private val dropsSinceReport = atomic(0)
+
+    /**
+     * Set after a message ran out of its wait budget: the radio is not draining, so later messages get one admission
+     * attempt each instead of a full wait, until one is accepted again.
+     */
+    private val radioStalled = atomic(false)
+
+    /** MQTT downlink messages the radio never accepted. */
+    internal val downlinkDrops: Int
+        get() = downlinkDropCount.value
 
     override val mqttConnectionState: StateFlow<MqttConnectionState> =
         combine(_proxyActive, mqttRepository.connectionState, mqttRepository.subscriptionRefusal) {
@@ -100,11 +121,9 @@ class MqttManagerImpl(
             _proxyActive.value = true
             mqttMessageFlow =
                 mqttRepository.proxyMessageFlow
-                    .onEach { message ->
-                        packetHandler.sendToRadio(
-                            ToRadio.Builder().also { wb -> wb.mqttClientProxyMessage = message }.build(),
-                        )
-                    }
+                    // Bounded: a retained-message burst waits here while the transport drains its own bounded backlog.
+                    .buffer(DOWNLINK_BUFFER)
+                    .onEach { message -> forwardToRadio(message) }
                     .catch { throwable ->
                         _proxyActive.value = false
                         // safeCatchingAll swallows the Skiko ExceptionInInitializerError that
@@ -128,6 +147,42 @@ class MqttManagerImpl(
                         serviceStateWriter.setErrorMessage(text = message, severity = Severity.Warn)
                     }
                     .launchIn(scope)
+        }
+    }
+
+    /**
+     * Hands one downlink message to the radio, in order, waiting with backoff while the transport's bounded write
+     * backlog is full (TR-04). A message the radio still refuses after [DOWNLINK_WAIT_BUDGET] is dropped, counted, and
+     * reported in a rate-limited warning instead of one warning per message.
+     */
+    private suspend fun forwardToRadio(message: MqttClientProxyMessage) {
+        val toRadio = ToRadio.Builder().also { wb -> wb.mqttClientProxyMessage = message }.build()
+        var waited = Duration.ZERO
+        var backoff = DOWNLINK_RETRY_INITIAL
+        while (!packetHandler.trySendToRadio(toRadio)) {
+            if (radioStalled.value || waited >= DOWNLINK_WAIT_BUDGET) {
+                radioStalled.value = true
+                recordDownlinkDrop()
+                return
+            }
+            delay(backoff)
+            waited += backoff
+            backoff = (backoff * 2).coerceAtMost(DOWNLINK_RETRY_MAX)
+        }
+        radioStalled.value = false
+    }
+
+    private fun recordDownlinkDrop() {
+        val total = downlinkDropCount.incrementAndGet()
+        dropsSinceReport.incrementAndGet()
+        val now = nowMillis
+        val last = lastDropReportMillis.value
+        if (
+            (last == null || now - last >= DOWNLINK_DROP_REPORT_INTERVAL.inWholeMilliseconds) &&
+            lastDropReportMillis.compareAndSet(last, now)
+        ) {
+            val dropped = dropsSinceReport.getAndSet(0)
+            Logger.w { "MQTT downlink: radio did not accept $dropped message(s) since the last report ($total total)" }
         }
     }
 
@@ -220,6 +275,15 @@ class MqttManagerImpl(
         is ProbeResult.Other -> MqttProbeStatus.Other(message = cause.message)
     }
 }
+
+/** Downlink messages buffered between the MQTT client and the radio while the transport backlog drains. */
+private const val DOWNLINK_BUFFER = 256
+
+/** How long one downlink message may wait for the transport to accept it before it is dropped. */
+private val DOWNLINK_WAIT_BUDGET = 5.seconds
+private val DOWNLINK_RETRY_INITIAL = 20.milliseconds
+private val DOWNLINK_RETRY_MAX = 500.milliseconds
+private val DOWNLINK_DROP_REPORT_INTERVAL = 30.seconds
 
 /** Failure detail for a user-facing message; a throwable without a message still needs a placeholder to substitute. */
 private suspend fun Throwable.detail(): String = message ?: getStringSuspend(Res.string.unknown)

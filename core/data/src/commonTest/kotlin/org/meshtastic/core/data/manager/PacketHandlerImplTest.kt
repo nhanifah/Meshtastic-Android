@@ -16,6 +16,7 @@
  */
 package org.meshtastic.core.data.manager
 
+import co.touchlab.kermit.Severity
 import dev.mokkery.MockMode
 import dev.mokkery.answering.calls
 import dev.mokkery.answering.returns
@@ -31,8 +32,10 @@ import io.kotest.property.Arb
 import io.kotest.property.arbitrary.int
 import io.kotest.property.checkAll
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,6 +45,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import org.meshtastic.core.common.di.asServiceScope
 import org.meshtastic.core.common.util.nowMillis
 import org.meshtastic.core.model.ConnectionEpochs
@@ -59,6 +63,7 @@ import org.meshtastic.core.repository.PersistedReaction
 import org.meshtastic.core.repository.PersistedReactionId
 import org.meshtastic.core.repository.RadioInterfaceService
 import org.meshtastic.core.repository.ServiceRepository
+import org.meshtastic.core.testing.CapturingLogWriter
 import org.meshtastic.proto.Data
 import org.meshtastic.proto.MeshPacket
 import org.meshtastic.proto.PortNum
@@ -105,7 +110,7 @@ class PacketHandlerImplTest {
 
     private val responseTimeoutCrossingMillis = PacketHandlerImpl.RESPONSE_TIMEOUT.inWholeMilliseconds + 1
 
-    private fun handlerWithScope(scope: TestScope) = PacketHandlerImpl(
+    private fun handlerWithScope(scope: CoroutineScope) = PacketHandlerImpl(
         lazy { packetRepository },
         radioInterfaceService,
         lazy { meshLogRepository },
@@ -434,6 +439,71 @@ class PacketHandlerImplTest {
 
         assertEquals(AwaitedSendStatus.ACCEPTED, result.await().status)
     }
+
+    /**
+     * TR-08: when the radio stops answering with QueueStatus, the worker drains one packet per response window while
+     * callers keep enqueueing. The backlog must stop at a fixed bound and refuse further packets visibly (so the caller
+     * marks them ERROR) instead of growing without limit, and the refusal must not log once per packet.
+     */
+    @Test
+    fun `a silent radio caps the outgoing backlog and rejects the overflow visibly`() = runTest(testDispatcher) {
+        connectionStateFlow.value = ConnectionState.Connected
+        val logs = CapturingLogWriter.install()
+        try {
+            val results =
+                (1..200).map { id -> handler.sendToRadio(MeshPacket.Builder().also { wb -> wb.id = id }.build()) }
+
+            // The worker owns the first packet (waiting for its QueueStatus); the bound applies to the backlog
+            // behind it.
+            val admitted = PacketHandlerImpl.MAX_QUEUED_PACKETS + 1
+            assertEquals(admitted, results.count { it }, "admitted packets")
+            assertTrue(results.take(admitted).all { it }, "the earliest packets are the admitted ones")
+            assertEquals(PacketHandlerImpl.MAX_QUEUED_PACKETS, handler.queuedPacketDepth)
+            assertEquals(200 - admitted, handler.queueFullRejections)
+
+            val awaited = handler.sendToRadioAndAwaitResult(MeshPacket.Builder().also { wb -> wb.id = 999 }.build())
+            assertEquals(AwaitedSendStatus.REJECTED, awaited.status)
+
+            val fullWarnings = logs.messages(Severity.Warn).count { "queue is full" in it }
+            assertEquals(1, fullWarnings, "queue-full rejections are rate-limited, not one warning per packet")
+            val depthWarnings = logs.messages(Severity.Warn).count { "outgoing packet queue depth" in it }
+            assertEquals(1, depthWarnings, "crossing the depth threshold warns once")
+
+            // Without QueueStatus the worker still drains, one packet per response window.
+            testScheduler.runCurrent()
+            testScheduler.advanceTimeBy(responseTimeoutCrossingMillis)
+            testScheduler.runCurrent()
+            assertTrue(handler.queuedPacketDepth < PacketHandlerImpl.MAX_QUEUED_PACKETS)
+            assertTrue(handler.sendToRadio(MeshPacket.Builder().also { wb -> wb.id = 1000 }.build()))
+        } finally {
+            CapturingLogWriter.uninstall()
+        }
+    }
+
+    /**
+     * CC-03: the queue worker waits for QueueStatus under its own response timeout. A timeout from an *outer*
+     * `withTimeout` that owns the service scope is also a `TimeoutCancellationException`; it must cancel the worker
+     * (settling the packet as stopped) instead of being mistaken for a missing QueueStatus and swallowed.
+     */
+    @Test
+    fun `an outer timeout cancelling the service scope is not mistaken for a missing queue status`() =
+        runTest(testDispatcher) {
+            connectionStateFlow.value = ConnectionState.Connected
+            everySuspend { packetRepository.applyOutgoingQueueStatus(any(), any()) } returns
+                PersistedPacket(PERSISTED_ID, storedTextPacket(id = 830, status = MessageStatus.QUEUED))
+            val outerTimeout = PacketHandlerImpl.RESPONSE_TIMEOUT / 5
+
+            val finished =
+                withTimeoutOrNull(outerTimeout) {
+                    val scopedHandler = handlerWithScope(CoroutineScope(coroutineContext))
+                    assertTrue(scopedHandler.sendToRadio(outboundDataPacket(830)))
+                    awaitCancellation()
+                }
+            testScheduler.runCurrent()
+
+            assertEquals(null, finished)
+            verifySuspend { packetRepository.applyOutgoingQueueStatus(any(), MessageStatus.ERROR) }
+        }
 
     @Test
     fun `stopping the queue completes an awaiting packet still behind the backlog`() = runTest(testDispatcher) {

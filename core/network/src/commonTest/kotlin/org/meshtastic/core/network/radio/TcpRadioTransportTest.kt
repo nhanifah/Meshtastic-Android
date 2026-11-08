@@ -28,7 +28,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -36,9 +39,11 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import org.meshtastic.core.di.CoroutineDispatchers
 import org.meshtastic.core.network.transport.TcpTransport
 import org.meshtastic.core.repository.RadioTransportCallback
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -298,5 +303,63 @@ class TcpRadioTransportTest {
         closeJob.await()
 
         assertTrue(connection.sentPackets.isEmpty())
+    }
+
+    /**
+     * TR-05: every send used to be its own coroutine on a multi-threaded dispatcher, so frames reached the socket's
+     * write lock in whatever order the threads won it, not in send order. A fake socket that serialises writes behind a
+     * lock (as the frame codec does) with random write latency must receive 1,000 sends in exactly the order they were
+     * admitted. A full queue may refuse a send; the caller retries that same send, so order is still defined.
+     */
+    @Test
+    fun `a thousand sends with random write latency reach the socket in admission order`() = runBlocking {
+        val random = Random(seed = 7)
+        val writeLock = Mutex()
+        val connection =
+            object : TcpRadioConnection {
+                val received = mutableListOf<Int>()
+                override val isConnected = true
+
+                override fun start(address: String) = Unit
+
+                override fun stop() = Unit
+
+                override suspend fun sendPacket(payload: ByteArray) = writeLock.withLock {
+                    if (random.nextInt(4) == 0) delay(random.nextLong(0, 2)) else yield()
+                    received += payload.decodeIndex()
+                }
+
+                override suspend fun sendHeartbeat() = Unit
+            }
+        val transportScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val transport =
+            TcpRadioTransport(
+                callback = callback,
+                scope = transportScope,
+                address = "127.0.0.1",
+                connectionFactory = { _: TcpTransport.Listener -> connection },
+            )
+        try {
+            withContext(Dispatchers.Default) {
+                repeat(SEND_COUNT) { index ->
+                    while (!transport.handleSendToRadio(index.encodeIndex())) yield()
+                }
+                withTimeout(30.seconds) {
+                    while (writeLock.withLock { connection.received.size } < SEND_COUNT) delay(5)
+                }
+            }
+            assertEquals((0 until SEND_COUNT).toList(), writeLock.withLock { connection.received.toList() })
+        } finally {
+            transport.close()
+            transportScope.cancel()
+        }
+    }
+
+    private companion object {
+        const val SEND_COUNT = 1_000
+
+        fun Int.encodeIndex(): ByteArray = byteArrayOf((this shr 8).toByte(), toByte())
+
+        fun ByteArray.decodeIndex(): Int = ((this[0].toInt() and 0xFF) shl 8) or (this[1].toInt() and 0xFF)
     }
 }

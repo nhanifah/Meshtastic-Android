@@ -18,14 +18,8 @@ package org.meshtastic.core.network.radio
 
 import co.touchlab.kermit.Logger
 import kotlinx.atomicfu.atomic
-import kotlinx.atomicfu.locks.SynchronizedObject
-import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.job
-import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.withTimeoutOrNull
-import org.meshtastic.core.common.util.handledLaunch
 import org.meshtastic.core.di.CoroutineDispatchers
 import org.meshtastic.core.model.util.anonymizePublicHost
 import org.meshtastic.core.network.transport.StreamFrameCodec
@@ -103,8 +97,28 @@ internal constructor(
 
     private val lifecycle = TransportLifecycleGate("TCP", operationDrainTimeout = OPERATION_TIMEOUT * 2)
     private val transportStopped = atomic(false)
-    private val operationJobsLock = SynchronizedObject()
-    private val operationJobs = mutableSetOf<Job>()
+
+    /** Advanced on every stall reconnect; operations admitted for an older socket are skipped, never written. */
+    private val socketGeneration = atomic(0L)
+    private val queueFullReport = RateLimitedReport()
+
+    private class ConnectionOperation(
+        val name: String,
+        val socketGeneration: Long,
+        val block: suspend () -> Unit,
+        val lease: TransportLifecycleGate.OperationLease,
+    )
+
+    // One FIFO worker for every send and heartbeat (TR-05): frames reach the socket in admission order, and the
+    // backlog is bounded instead of one coroutine per send.
+    private val operations =
+        SerialSendQueue<ConnectionOperation>(
+            scope = scope,
+            capacity = StreamTransport.MAX_PENDING_SENDS,
+            label = "TcpRadioTransport[${address.anonymizePublicHost()}]",
+            send = { runOperation(it) },
+            onFinished = { it.lease.release() },
+        )
 
     private val transport =
         connectionFactory(
@@ -163,38 +177,43 @@ internal constructor(
         launchConnectionOperation("send") { transport.sendPacket(p) }
 
     /**
-     * Schedules one operation while the current transport is connected.
+     * Queues one operation behind every operation admitted before it, while the current transport is connected.
      *
-     * The Boolean reports lifecycle admission and successful scheduling only; the operation runs asynchronously and may
-     * still fail or time out after this method returns `true`.
+     * The Boolean reports lifecycle admission and successful queueing only; the operation runs asynchronously and may
+     * still fail or time out after this method returns `true`. A full queue refuses the operation (rate-limited
+     * warning) so the caller sees the backpressure instead of an unbounded backlog.
      */
     private fun launchConnectionOperation(operation: String, block: suspend () -> Unit): Boolean {
         val lease = lifecycle.tryAcquire() ?: return false
-        return if (!transport.isConnected) {
-            lease.release()
-            false
-        } else {
-            var completionRegistered = false
-            try {
-                val job = scope.handledLaunch {
-                    val completed = withTimeoutOrNull(OPERATION_TIMEOUT) { block() } != null
-                    if (!completed) {
-                        Logger.w {
-                            "[${address.anonymizePublicHost()}] TCP $operation timed out after $OPERATION_TIMEOUT"
-                        }
-                        reconnectAfterStall(stalledJob = coroutineContext.job)
-                    }
+        val admitted =
+            transport.isConnected &&
+                operations.trySend(
+                    ConnectionOperation(operation, socketGeneration.value, block, lease),
+                ).also { accepted ->
+                    if (!accepted) reportQueueFull(operation)
                 }
-                synchronized(operationJobsLock) { operationJobs += job }
-                job.invokeOnCompletion {
-                    synchronized(operationJobsLock) { operationJobs -= job }
-                    lease.release()
-                }
-                completionRegistered = true
-                !job.isCancelled
-            } finally {
-                if (!completionRegistered) lease.release()
+        if (!admitted) lease.release()
+        return admitted
+    }
+
+    private fun reportQueueFull(operation: String) {
+        queueFullReport.record()?.let { earlier ->
+            Logger.w {
+                "[${address.anonymizePublicHost()}] TCP send queue is full, refusing $operation " +
+                    "($earlier more refused since the last report)"
             }
+        }
+    }
+
+    private suspend fun runOperation(operation: ConnectionOperation) {
+        if (operation.socketGeneration != socketGeneration.value || !transport.isConnected) {
+            Logger.d { "[${address.anonymizePublicHost()}] Skipping TCP ${operation.name} for a replaced socket" }
+            return
+        }
+        val completed = withTimeoutOrNull(OPERATION_TIMEOUT) { operation.block() } != null
+        if (!completed) {
+            Logger.w { "[${address.anonymizePublicHost()}] TCP ${operation.name} timed out after $OPERATION_TIMEOUT" }
+            reconnectAfterStall()
         }
     }
 
@@ -203,15 +222,14 @@ internal constructor(
      *
      * Cancellation may have left a framed write partially emitted, so the stream cannot be reused; a fresh socket
      * restarts framing cleanly. Stopping the transport instead would leave it dead for good: nothing in the service
-     * recreates a TCP transport after a transient disconnect (TR-01). Sibling operations still queued on the dead
-     * socket are cancelled first so none of them can write the tail of a frame onto the new one. A transport that is
-     * closing or already stopped is left alone.
+     * recreates a TCP transport after a transient disconnect (TR-01). Operations still queued for the dead socket are
+     * skipped (their socket generation is stale), so none of them is written onto the new one ahead of its handshake. A
+     * transport that is closing or already stopped is left alone.
      */
-    private fun reconnectAfterStall(stalledJob: Job) {
+    private fun reconnectAfterStall() {
         lifecycle.runIfOpen {
             if (!transportStopped.value) {
-                val siblings = synchronized(operationJobsLock) { operationJobs.filter { it !== stalledJob } }
-                siblings.forEach { it.cancel() }
+                socketGeneration.incrementAndGet()
                 Logger.i { "[${address.anonymizePublicHost()}] Reconnecting TCP after a stalled operation" }
                 transport.start(address)
             }
@@ -219,11 +237,11 @@ internal constructor(
     }
 
     private suspend fun cancelOutstandingOperations() {
-        val jobs = synchronized(operationJobsLock) { operationJobs.toList() }
-        jobs.forEach { it.cancel() }
-        val joined = withTimeoutOrNull(OPERATION_TIMEOUT) { jobs.joinAll() } != null
+        operations.close()
+        operations.cancel()
+        val joined = withTimeoutOrNull(OPERATION_TIMEOUT) { operations.join() } != null
         if (!joined) {
-            Logger.w { "[${address.anonymizePublicHost()}] TCP operation jobs did not stop after transport teardown" }
+            Logger.w { "[${address.anonymizePublicHost()}] TCP send worker did not stop after transport teardown" }
         }
     }
 
