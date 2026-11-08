@@ -599,17 +599,22 @@ class SharedRadioInterfaceService(
 
                 bluetoothRepository.state
                     .onEach { state ->
-                        transportMutex.withLock {
-                            if (state.enabled) {
-                                // Environmental recovery only: don't wake a transport the user has
-                                // explicitly disconnected from. stopTransportLocked() below still fires on
-                                // BLE-disabled to tear down a running BLE link, but we deliberately do NOT
-                                // clear connectionRequested here — that is disconnect()'s job.
-                                if (connectionRequested && !radioOperationLock.suppressesTransport) {
-                                    startTransportLocked()
+                        // Contain failures per emission. These watchers live for the process; the terminal .catch
+                        // below would end the flow on the first factory/teardown exception and with it every later
+                        // Bluetooth recovery (TR-02). Cancellation still propagates.
+                        ignoreExceptionSuspend {
+                            transportMutex.withLock {
+                                if (state.enabled) {
+                                    // Environmental recovery only: don't wake a transport the user has
+                                    // explicitly disconnected from. stopTransportLocked() below still fires on
+                                    // BLE-disabled to tear down a running BLE link, but we deliberately do NOT
+                                    // clear connectionRequested here — that is disconnect()'s job.
+                                    if (connectionRequested && !radioOperationLock.suppressesTransport) {
+                                        startTransportLocked()
+                                    }
+                                } else if (runningTransportId == InterfaceId.BLUETOOTH) {
+                                    stopTransportLocked()
                                 }
-                            } else if (runningTransportId == InterfaceId.BLUETOOTH) {
-                                stopTransportLocked()
                             }
                         }
                     }
@@ -618,14 +623,17 @@ class SharedRadioInterfaceService(
 
                 networkRepository.networkAvailable
                     .onEach { state ->
-                        transportMutex.withLock {
-                            if (state) {
-                                // Environmental recovery only — see the BLE listener above for rationale.
-                                if (connectionRequested && !radioOperationLock.suppressesTransport) {
-                                    startTransportLocked()
+                        // Per-emission containment, as for the Bluetooth watcher above (TR-02).
+                        ignoreExceptionSuspend {
+                            transportMutex.withLock {
+                                if (state) {
+                                    // Environmental recovery only — see the BLE listener above for rationale.
+                                    if (connectionRequested && !radioOperationLock.suppressesTransport) {
+                                        startTransportLocked()
+                                    }
+                                } else if (runningTransportId == InterfaceId.TCP) {
+                                    stopTransportLocked()
                                 }
-                            } else if (runningTransportId == InterfaceId.TCP) {
-                                stopTransportLocked()
                             }
                         }
                     }
