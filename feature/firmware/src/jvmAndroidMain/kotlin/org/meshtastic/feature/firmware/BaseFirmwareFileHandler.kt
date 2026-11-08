@@ -21,6 +21,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.plugins.retry
 import io.ktor.client.plugins.timeout
+import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
 import io.ktor.client.request.head
 import io.ktor.client.request.prepareGet
@@ -35,6 +36,22 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.net.URI
+
+/**
+ * Whole-request deadline for a mirror probe (HEAD, manifest GET). A reachable mirror answers these in well under a
+ * second; the shared client's 90 s deadline is sized for the slow firmware-list API, not for these.
+ */
+private const val PROBE_TIMEOUT_MS = 15_000L
+
+/**
+ * Probes of a firmware mirror fail fast (MF-13): no automatic retry and a short deadline. The retriever walks up to
+ * four fallback URLs, each probed with a HEAD (and a manifest GET), so the shared policy of 3 retries with exponential
+ * backoff made an unreachable mirror cost minutes before "not found". The retriever's fallback chain is the retry.
+ */
+private fun HttpRequestBuilder.failFast() {
+    retry { noRetry() }
+    timeout { requestTimeoutMillis = PROBE_TIMEOUT_MS }
+}
 
 /**
  * The [FirmwareFileHandler] work the Android and desktop handlers share: HTTP fetches into [tempDir], and firmware
@@ -64,7 +81,7 @@ abstract class BaseFirmwareFileHandler(private val client: HttpClient, protected
 
     override suspend fun checkUrlExists(url: String): Boolean = withContext(ioDispatcher) {
         try {
-            client.head(url).status.isSuccess()
+            client.head(url) { failFast() }.status.isSuccess()
         } catch (e: CancellationException) {
             throw e
         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
@@ -75,7 +92,7 @@ abstract class BaseFirmwareFileHandler(private val client: HttpClient, protected
 
     override suspend fun fetchText(url: String): String? = withContext(ioDispatcher) {
         try {
-            val response = client.get(url)
+            val response = client.get(url) { failFast() }
             if (response.status.isSuccess()) response.bodyAsText() else null
         } catch (e: CancellationException) {
             throw e
