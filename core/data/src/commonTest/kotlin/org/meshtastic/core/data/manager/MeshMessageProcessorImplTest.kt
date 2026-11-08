@@ -776,6 +776,53 @@ class MeshMessageProcessorImplTest {
         verify { nodeManager.updateNodeForSession(myNodeNum, session, any(), any()) }
     }
 
+    /**
+     * TR-07: inbound packet and firmware log rows are rendered from their stored proto when viewed, so the hot path must
+     * not render each one to text and store it a second time.
+     */
+    @Test
+    fun `packet and log record rows store the proto without a text copy`() = runTest(testDispatcher) {
+        processor = createProcessor(backgroundScope)
+        isNodeDbReady.value = true
+        val packet =
+            MeshPacket.Builder()
+                .also { wb ->
+                    wb.id = 11
+                    wb.from = 999
+                    wb.decoded =
+                        Data.Builder()
+                            .also { wb ->
+                                wb.portnum = PortNum.TEXT_MESSAGE_APP
+                                wb.payload = "hello".encodeUtf8()
+                            }
+                            .build()
+                }
+                .build()
+        val logRecord =
+            FromRadio.Builder()
+                .also { wb -> wb.log_record = LogRecord.Builder().also { wb -> wb.message = "firmware line" }.build() }
+                .build()
+
+        processor.handleReceivedMeshPacket(packet, myNodeNum)
+        processor.handleFromRadio(frame(logRecord.encode()), myNodeNum)
+        advanceUntilIdle()
+
+        verifySuspend {
+            meshLogRepository.insert(
+                matches { it.message_type == "Packet" && it.raw_message.isEmpty() && it.meshPacket?.id == 11 },
+            )
+        }
+        verifySuspend {
+            meshLogRepository.insert(
+                matches {
+                    it.message_type == "LogRecord" &&
+                        it.raw_message.isEmpty() &&
+                        it.fromRadio.log_record?.message == "firmware line"
+                },
+            )
+        }
+    }
+
     @Test
     fun `processReceivedMeshPacket updates sender node`() = runTest(testDispatcher) {
         processor = createProcessor(backgroundScope)

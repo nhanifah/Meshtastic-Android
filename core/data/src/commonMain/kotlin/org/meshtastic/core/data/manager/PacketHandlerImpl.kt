@@ -250,7 +250,8 @@ class PacketHandlerImpl(
                     uuid = Uuid.random().toString(),
                     message_type = "Packet",
                     received_date = nowMillis,
-                    raw_message = packet.toString(),
+                    // The debug view renders packet rows from fromRadio; a toString() copy per packet is waste (TR-07).
+                    raw_message = "",
                     fromNum = MeshLog.NODE_NUM_LOCAL,
                     portNum = packet.decoded?.portnum?.value ?: 0,
                     fromRadio = FromRadio.Builder().also { wb -> wb.packet = packet }.build(),
@@ -815,8 +816,8 @@ class PacketHandlerImpl(
     private fun insertMeshLog(packetToSave: MeshLog) {
         scope.handledLaunch {
             Logger.d {
-                "insert: ${packetToSave.message_type} = " +
-                    "${packetToSave.raw_message.toOneLineString()} from=${packetToSave.fromNum}"
+                "insert: ${packetToSave.message_type} port=${packetToSave.portNum} " +
+                    "id=${packetToSave.meshPacket?.id?.toUInt()} from=${packetToSave.fromNum}"
             }
             meshLogRepository.value.insert(packetToSave)
         }
