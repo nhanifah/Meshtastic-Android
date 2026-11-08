@@ -66,6 +66,7 @@ import org.meshtastic.core.database.entity.PacketFts
 import org.meshtastic.core.database.entity.QuickChatAction
 import org.meshtastic.core.database.entity.ReactionEntity
 import org.meshtastic.core.database.entity.TracerouteNodePositionEntity
+import org.meshtastic.core.model.MessageStatus
 
 @Database(
     entities =
@@ -159,8 +160,9 @@ import org.meshtastic.core.database.entity.TracerouteNodePositionEntity
         AutoMigration(from = 64, to = 65),
         AutoMigration(from = 65, to = 66),
         AutoMigration(from = 66, to = 67),
+        // 67 -> 68 is the manual MIGRATION_67_68 (query columns + indexes, backfilled in place).
     ],
-    version = 67,
+    version = 68,
     exportSchema = true,
 )
 @androidx.room3.ConstructedBy(MeshtasticDatabaseConstructor::class)
@@ -269,6 +271,38 @@ abstract class MeshtasticDatabase : RoomDatabase() {
             }
 
         /**
+         * Adds the columns and indexes the hot queries filter on, and backfills them from the data they mirror.
+         *
+         * Every change is in place (`ADD COLUMN`, `CREATE INDEX`): `packet` is never rebuilt, so its rowids stay put and
+         * the `packet_fts` external-content index stays valid (see [MIGRATION_52_53]).
+         * - `packet.status` mirrors `data.status` from the stored JSON, so the send queue reads `WHERE status = ?`
+         *   instead of decoding every packet. `status` is serialized by enum name; a missing or unknown name is
+         *   `UNKNOWN` (0), as [Converters.intToMessageStatus] reads it.
+         */
+        internal val MIGRATION_67_68: Migration =
+            object : Migration(67, 68) {
+                override suspend fun migrate(connection: SQLiteConnection) {
+                    connection.execSQL("ALTER TABLE `packet` ADD COLUMN `status` INTEGER NOT NULL DEFAULT 0")
+                    connection.execSQL(
+                        "UPDATE `packet` SET `status` = ${messageStatusFromJsonSql("`data`")} " +
+                            "WHERE json_extract(`data`, '$.status') IS NOT NULL",
+                    )
+                    connection.execSQL(
+                        "CREATE INDEX IF NOT EXISTS `index_packet_status_received_time` " +
+                            "ON `packet` (`status`, `received_time`)",
+                    )
+                }
+            }
+
+        /** SQL mapping the JSON `status` name in [column] to the ordinal [Converters] stores for a [MessageStatus]. */
+        private fun messageStatusFromJsonSql(column: String): String =
+            MessageStatus.entries.joinToString(
+                separator = " ",
+                prefix = "CASE json_extract($column, '$.status') ",
+                postfix = " ELSE ${MessageStatus.UNKNOWN.ordinal} END",
+            ) { "WHEN '${it.name}' THEN ${it.ordinal}" }
+
+        /**
          * Schema versions older than the first exported schema (3). No migration can start from them, so they are the
          * only versions Room may still drop and recreate. Every other missing path, including a downgrade from a newer
          * build, fails the open with an [IllegalStateException] and leaves the file untouched.
@@ -297,7 +331,7 @@ abstract class MeshtasticDatabase : RoomDatabase() {
         fun <T : RoomDatabase> RoomDatabase.Builder<T>.configureCommon(): RoomDatabase.Builder<T> =
             this.fallbackToDestructiveMigrationFrom(dropAllTables = false, *PRE_EXPORT_SCHEMA_VERSIONS)
                 .addCallback(DestructiveMigrationReporter)
-                .addMigrations(MIGRATION_52_53, MIGRATION_63_64)
+                .addMigrations(MIGRATION_52_53, MIGRATION_63_64, MIGRATION_67_68)
                 .setSingleConnectionPool()
                 .setConnectionPoolTimeout(ROOM_POOL_ACQUIRE_TIMEOUT)
                 .setQueryCoroutineContext(

@@ -501,8 +501,18 @@ interface PacketDao {
     )
     suspend fun findPacketBySfppHash(hash: ByteString): Packet?
 
+    /** Every packet of the current node whose delivery status is [status], oldest first. Served by the status index. */
+    @Query(
+        """
+        SELECT * FROM packet
+        WHERE (myNodeNum = 0 OR myNodeNum = (SELECT myNodeNum FROM my_node))
+            AND status = :status
+        ORDER BY received_time ASC
+        """,
+    )
+    suspend fun getPacketsWithStatus(status: MessageStatus): List<Packet>
+
     // Fetches all DataPackets for the current node, ordered by time.
-    // Callers should filter by status in Kotlin (avoids SQLite json_extract dependency).
     @Query(
         """
     SELECT data FROM packet

@@ -21,6 +21,7 @@ import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
 import kotlinx.coroutines.test.runTest
+import org.meshtastic.core.model.MessageStatus
 import java.io.File
 import kotlin.io.path.Path
 import kotlin.test.AfterTest
@@ -64,7 +65,8 @@ class MeshtasticDatabaseMigrationTest {
     @Test
     fun migrateAll() = runTest {
         helper.createDatabase(EARLIEST_SCHEMA_VERSION).close()
-        // Every bump is an @AutoMigration except the manual 52→53 (FTS rebuild) and 63→64 (no log table rebuild).
+        // Every bump is an @AutoMigration except the manual 52→53 (FTS rebuild), 63→64 (no log table rebuild) and
+        // 67→68 (backfilled query columns).
         helper.runMigrationsAndValidate(latestSchemaVersion(), MANUAL_MIGRATIONS).close()
     }
 
@@ -720,6 +722,45 @@ class MeshtasticDatabaseMigrationTest {
             }
     }
 
+    /**
+     * [MeshtasticDatabase.MIGRATION_67_68] adds `packet.status` in place and fills it from the status name inside each
+     * row's JSON, so the send queue can be read through an index on the very first launch after the upgrade. Rows keep
+     * their rowids (no rebuild under `packet_fts`), and a missing or unrecognized status reads as UNKNOWN.
+     */
+    @Test
+    fun packetStatusColumnBackfilledFromStoredJson() = runTest {
+        helper.createDatabase(QUERY_COLUMNS_FROM_VERSION).use { connection ->
+            val statuses = listOf("\"QUEUED\"", "\"ENROUTE\"", "\"RECEIVED\"", "null", "\"SOMETHING_NEW\"")
+            statuses.forEachIndexed { index, status ->
+                val uuid = 100 - index
+                connection.execSQL(
+                    "INSERT INTO packet (uuid, myNodeNum, port_num, contact_key, received_time, data) VALUES " +
+                        "($uuid, 7, 1, '0^all', ${1000 + index}, '{\"bytes\":null,\"dataType\":1,\"status\":$status}')",
+                )
+            }
+            connection.execSQL(
+                "INSERT INTO packet (uuid, myNodeNum, port_num, contact_key, received_time, data) VALUES " +
+                    "(50, 7, 1, '0^all', 2000, '{\"bytes\":null,\"dataType\":1}')",
+            )
+        }
+
+        helper.runMigrationsAndValidate(QUERY_COLUMNS_TO_VERSION, MANUAL_MIGRATIONS).use { connection ->
+            val byTime = "FROM packet ORDER BY received_time"
+            assertEquals(
+                listOf("100", "99", "98", "97", "96", "50"),
+                queryColumn(connection, "SELECT uuid $byTime"),
+            )
+            assertEquals(
+                listOf(MessageStatus.QUEUED, MessageStatus.ENROUTE, MessageStatus.RECEIVED)
+                    .map { it.ordinal.toString() } + listOf("0", "0", "0"),
+                queryColumn(connection, "SELECT status $byTime"),
+            )
+            val queuePlan = queryPlan(connection, "SELECT * FROM packet WHERE status = 2 ORDER BY received_time")
+            assertTrue(queuePlan.any { "index_packet_status_received_time" in it }, queuePlan.toString())
+            assertTrue(queuePlan.none { "TEMP B-TREE" in it }, queuePlan.toString())
+        }
+    }
+
     /** The `detail` column of `EXPLAIN QUERY PLAN` for [sql], one entry per plan step. */
     private fun queryPlan(connection: SQLiteConnection, sql: String): List<String> =
         connection.prepare("EXPLAIN QUERY PLAN $sql").use { statement ->
@@ -773,10 +814,17 @@ class MeshtasticDatabaseMigrationTest {
         const val SCHEMA_64_TO_VERSION = 64
         const val REACTION_TRANSPORT_FROM_VERSION = 66
         const val REACTION_TRANSPORT_TO_VERSION = 67
+        const val QUERY_COLUMNS_FROM_VERSION = 67
+        const val QUERY_COLUMNS_TO_VERSION = 68
         const val QUERY_PLAN_DETAIL_COLUMN = 3
 
-        /** Every hand-written migration, which a walk across 52→53 or 63→64 must be given. */
-        val MANUAL_MIGRATIONS = listOf(MeshtasticDatabase.MIGRATION_52_53, MeshtasticDatabase.MIGRATION_63_64)
+        /** Every hand-written migration, which a walk across 52→53, 63→64 or 67→68 must be given. */
+        val MANUAL_MIGRATIONS =
+            listOf(
+                MeshtasticDatabase.MIGRATION_52_53,
+                MeshtasticDatabase.MIGRATION_63_64,
+                MeshtasticDatabase.MIGRATION_67_68,
+            )
         const val PUBLIC_KEY_BYTES = 32
         const val STORED_CHANNEL_SET_HEX = "0A0612044D657368"
 

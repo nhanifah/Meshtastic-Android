@@ -123,6 +123,7 @@ private fun ReactionEntity.belongsTo(packet: Packet): Boolean {
         Index(value = ["received_time"]),
         Index(value = ["filtered"]),
         Index(value = ["read"]),
+        Index(value = ["status", "received_time"]),
     ],
 )
 data class Packet(
@@ -145,7 +146,20 @@ data class Packet(
     @ColumnInfo(name = "message_text", defaultValue = "") val messageText: String = "",
     @ColumnInfo(name = "translated_text") val translatedText: String? = null,
     @ColumnInfo(name = "show_translated", defaultValue = "0") val showTranslated: Boolean = false,
-)
+) {
+    /**
+     * Column mirror of [DataPacket.status], so the send queue can be read with `WHERE status = ?` instead of decoding
+     * every packet's JSON. It is always derived from [data] when Room writes the row, so a `copy(data = …)` can never
+     * leave it stale; the value Room reads back is accepted and ignored. Backfilled by
+     * [org.meshtastic.core.database.MeshtasticDatabase.MIGRATION_67_68].
+     */
+    @ColumnInfo(name = "status", defaultValue = "0")
+    var status: MessageStatus = MessageStatus.UNKNOWN
+        get() = data.status ?: MessageStatus.UNKNOWN
+        set(value) {
+            field = value
+        }
+}
 
 @Suppress("ConstructorParameterNaming")
 @Entity(tableName = "contact_settings")

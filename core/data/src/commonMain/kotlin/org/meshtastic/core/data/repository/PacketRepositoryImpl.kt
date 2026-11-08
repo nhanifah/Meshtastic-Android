@@ -126,19 +126,17 @@ class PacketRepositoryImpl(private val dbManager: DatabaseProvider, private val 
         }
     }
 
-    override suspend fun getQueuedPackets(): List<PersistedPacket> = dbManager.withReadDb { db ->
-        db.packetDao()
-            .getAllPersistedPackets()
-            .filter { it.data.status == MessageStatus.QUEUED }
-            .map { PersistedPacket(id = PersistedPacketId(it.myNodeNum, it.uuid), packet = it.data) }
-    }
+    override suspend fun getQueuedPackets(): List<PersistedPacket> = getPersistedPacketsWithStatus(MessageStatus.QUEUED)
 
-    override suspend fun getEnroutePackets(): List<PersistedPacket> = dbManager.withReadDb { db ->
-        db.packetDao()
-            .getAllPersistedPackets()
-            .filter { it.data.status == MessageStatus.ENROUTE }
-            .map { PersistedPacket(id = PersistedPacketId(it.myNodeNum, it.uuid), packet = it.data) }
-    }
+    override suspend fun getEnroutePackets(): List<PersistedPacket> =
+        getPersistedPacketsWithStatus(MessageStatus.ENROUTE)
+
+    private suspend fun getPersistedPacketsWithStatus(status: MessageStatus): List<PersistedPacket> =
+        dbManager.withReadDb { db ->
+            db.packetDao().getPacketsWithStatus(status).map {
+                PersistedPacket(id = PersistedPacketId(it.myNodeNum, it.uuid), packet = it.data)
+            }
+        }
 
     override suspend fun getEnrouteReactions(): List<PersistedReaction> = dbManager.withReadDb { db ->
         db.packetDao().getReactionsByStatus(MessageStatus.ENROUTE).map { entity ->
