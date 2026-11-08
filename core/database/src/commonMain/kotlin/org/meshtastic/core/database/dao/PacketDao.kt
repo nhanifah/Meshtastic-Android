@@ -270,6 +270,34 @@ interface PacketDao {
     )
     fun getMessagesFrom(contact: String, includeFiltered: Boolean): Flow<List<PacketEntity>>
 
+    /**
+     * The rows a conversation notification shows, newest first: the newest [unreadLimit] unread messages plus the
+     * newest [contextLimit] messages of any read state, unfiltered only. Bounded, unlike [getMessagesFrom], which loads
+     * the whole conversation and its reactions on every notification.
+     */
+    @Transaction
+    @Query(
+        """
+    SELECT * FROM packet
+    WHERE uuid IN (
+            SELECT uuid FROM packet
+            WHERE (myNodeNum = 0 OR myNodeNum = (SELECT myNodeNum FROM my_node))
+                AND port_num = 1 AND contact_key = :contact AND filtered = 0 AND read = 0
+            ORDER BY received_time DESC
+            LIMIT :unreadLimit
+        )
+        OR uuid IN (
+            SELECT uuid FROM packet
+            WHERE (myNodeNum = 0 OR myNodeNum = (SELECT myNodeNum FROM my_node))
+                AND port_num = 1 AND contact_key = :contact AND filtered = 0
+            ORDER BY received_time DESC
+            LIMIT :contextLimit
+        )
+    ORDER BY received_time DESC
+    """,
+    )
+    fun getNotificationMessages(contact: String, unreadLimit: Int, contextLimit: Int): Flow<List<PacketEntity>>
+
     @Transaction
     @Query(
         """

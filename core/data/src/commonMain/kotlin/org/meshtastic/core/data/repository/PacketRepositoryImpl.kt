@@ -268,18 +268,37 @@ class PacketRepositoryImpl(private val dbManager: DatabaseProvider, private val 
             // The latch carries raw rows only; decoration below stays outside its first-emission watchdog.
             packetsFlow.map { packets -> dao to packets }
         }
-        .mapLatest { (dao, packets) ->
-            val cachedGetNode = memoize(getNode)
-            val replyIds = packets.mapNotNull { it.packet.data.replyId?.takeIf { id -> id != 0 } }.distinct()
-            // Reply parents come from the same database as the emission they decorate, even mid-switch.
-            val replyMap = batchGetReplyParents(dao, replyIds, contact)
-            packets.map { packet ->
-                val message = packet.toMessage(cachedGetNode)
-                val replyId = message.replyId?.takeIf { it != 0 }
-                val originalMessage = replyId?.let { replyMap[it] }?.toMessage(cachedGetNode)
-                if (originalMessage != null) message.copy(originalMessage = originalMessage) else message
-            }
+        .mapLatest { (dao, packets) -> toMessagesWithReplies(dao, packets, contact, getNode) }
+
+    override fun getNotificationMessages(
+        contact: String,
+        unreadLimit: Int,
+        contextLimit: Int,
+        getNode: suspend (String?) -> Node,
+    ): Flow<List<Message>> = dbManager
+        .observeCurrentDb("PacketRepository.getNotificationMessages") { db ->
+            val dao = db.packetDao()
+            dao.getNotificationMessages(contact, unreadLimit, contextLimit).map { packets -> dao to packets }
         }
+        .mapLatest { (dao, packets) -> toMessagesWithReplies(dao, packets, contact, getNode) }
+
+    private suspend fun toMessagesWithReplies(
+        dao: PacketDao,
+        packets: List<PacketEntity>,
+        contact: String,
+        getNode: suspend (String?) -> Node,
+    ): List<Message> {
+        val cachedGetNode = memoize(getNode)
+        val replyIds = packets.mapNotNull { it.packet.data.replyId?.takeIf { id -> id != 0 } }.distinct()
+        // Reply parents come from the same database as the emission they decorate, even mid-switch.
+        val replyMap = batchGetReplyParents(dao, replyIds, contact)
+        return packets.map { packet ->
+            val message = packet.toMessage(cachedGetNode)
+            val replyId = message.replyId?.takeIf { it != 0 }
+            val originalMessage = replyId?.let { replyMap[it] }?.toMessage(cachedGetNode)
+            if (originalMessage != null) message.copy(originalMessage = originalMessage) else message
+        }
+    }
 
     override fun getMessagesFromPaged(contact: String, getNode: suspend (String?) -> Node): Flow<PagingData<Message>> =
         pagedMessages(contact, getNode) { dao -> dao.getMessagesFromPaged(contact) }
