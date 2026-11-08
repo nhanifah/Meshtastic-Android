@@ -350,8 +350,11 @@ class SecureDfuTransportTest {
 
         var selectCount = 0
         env.configureResponder(
-            DfuResponder(totalSize = firmware.size, totalCrc = DfuCrc32.calculate(firmware), firmwareData = firmware) {
-                    opcode ->
+            DfuResponder(
+                totalSize = firmware.size,
+                totalCrc = DfuCrc32.calculate(firmware),
+                firmwareData = firmware,
+            ) { opcode ->
                 if (opcode == DfuOpcode.SELECT) {
                     selectCount++
                     throw FatalTestError()
