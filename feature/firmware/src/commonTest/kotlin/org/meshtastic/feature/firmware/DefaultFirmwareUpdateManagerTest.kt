@@ -34,7 +34,11 @@ import org.meshtastic.core.repository.RadioPrefs
 import org.meshtastic.feature.firmware.ota.DefaultEsp32OtaUpdateEnvironment
 import org.meshtastic.feature.firmware.ota.Esp32OtaUpdateHandler
 import org.meshtastic.feature.firmware.ota.dfu.SecureDfuHandler
+import kotlinx.coroutines.test.runTest
+import org.meshtastic.core.model.FirmwareRelease
 import kotlin.test.Test
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
@@ -101,15 +105,44 @@ class DefaultFirmwareUpdateManagerTest {
             dispatchers = dispatchers,
         )
 
-    private fun createManager(address: String?): DefaultFirmwareUpdateManager {
+    private fun createManager(
+        address: String?,
+        radioOperationLock: RadioOperationLock = RadioOperationLock(),
+    ): DefaultFirmwareUpdateManager {
         val radioPrefs: RadioPrefs = mock(MockMode.autofill) { every { devAddr } returns MutableStateFlow(address) }
         return DefaultFirmwareUpdateManager(
             radioPrefs = radioPrefs,
             secureDfuHandler = secureDfuHandler,
             usbUpdateHandler = usbUpdateHandler,
             esp32OtaUpdateHandler = esp32OtaHandler,
-            radioOperationLock = RadioOperationLock(),
+            radioOperationLock = radioOperationLock,
         )
+    }
+
+    // ── Keep-alive contract ─────────────────────────────────────────────────
+
+    /**
+     * On Android, MeshService stays in the foreground and holds its OperationWakeLock exactly while
+     * [RadioOperationLock] has a holder (MF-08). So every transfer must run inside the lock, or a backgrounded,
+     * screen-off flash loses its process priority and CPU.
+     */
+    @Test
+    fun `a firmware update runs while the radio operation lock is held`() = runTest {
+        val lock = RadioOperationLock()
+        val manager = createManager("s/dev/ttyUSB0", lock)
+        val heldDuringUpdate = mutableListOf<Boolean>()
+
+        manager.startUpdate(
+            release = FirmwareRelease(id = "v2.7.17"),
+            hardware = nrf52Hardware,
+            address = "s/dev/ttyUSB0",
+            updateState = { heldDuringUpdate += lock.isActive },
+            firmwareUri = null,
+        )
+
+        assertTrue(heldDuringUpdate.isNotEmpty(), "the handler reports progress during the update")
+        assertTrue(heldDuringUpdate.all { it }, "every progress report must happen under the radio operation lock")
+        assertFalse(lock.isActive, "the lock is released once the update ends")
     }
 
     // ── getHandler: BLE connection ──────────────────────────────────────────
