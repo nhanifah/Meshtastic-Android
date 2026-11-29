@@ -70,6 +70,33 @@ object MetadataEditor {
                 .stated(DIRECT_LINK_PATH, ValueSource.USER_PROVIDED)
         }
 
+    /**
+     * A loaded metadata JSON over what the file itself states: the JSON wins wherever it has a value, but the file's
+     * own facts survive where the JSON is silent — the KML target position (with its provenance), the target name and
+     * the file's hop semantics (a JSON cannot say "not given" for it, so the file's statement is kept).
+     */
+    fun mergeLoaded(fromFile: MeasurementSession, loaded: MeasurementSession): MeasurementSession {
+        val tx = loaded.transmitter
+        val keepPosition = tx.position == null && fromFile.transmitter.position != null
+        val merged =
+            loaded.copy(
+                name = loaded.name ?: fromFile.name,
+                hopSemantics = fromFile.hopSemantics,
+                transmitter =
+                tx.copy(
+                    nodeName = tx.nodeName ?: fromFile.transmitter.nodeName,
+                    position = tx.position ?: fromFile.transmitter.position,
+                ),
+            )
+        if (!keepPosition) return merged
+        val path = MetadataPaths.TX_POSITION
+        return merged.copy(
+            metadataProvenance = merged.metadataProvenance + (path to fromFile.provenanceOf(path)),
+            metadataConfidence = merged.metadataConfidence + (path to fromFile.confidenceOf(path)),
+            metadataOrigin = merged.metadataOrigin + listOfNotNull(fromFile.metadataOrigin[path]?.let { path to it }),
+        )
+    }
+
     /** Where a value came from, for display: the path's own origin, else the file-wide `*` origin. */
     fun originOf(session: MeasurementSession, path: String): String? =
         session.metadataOrigin[path] ?: session.metadataOrigin[WILDCARD]

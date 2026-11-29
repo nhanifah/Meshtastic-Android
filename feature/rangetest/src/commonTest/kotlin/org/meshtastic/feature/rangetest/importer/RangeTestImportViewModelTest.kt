@@ -175,6 +175,26 @@ class RangeTestImportViewModelTest {
     }
 
     @Test
+    fun loadedMetadataJsonKeepsTheKmlTargetPositionItDoesNotState() = runTest(dispatcher) {
+        val vm = open(ImportFixtures.KML_URI)
+        val target = vm.state.value.metadata!!.transmitter.position
+        vm.loadMetadataJson(
+            """{"sessionId":"x","modem":{"presetName":"LONG_FAST"},
+            "metadataProvenance":{"modem.presetName":"USER_PROVIDED"}}""",
+        )
+        val meta = vm.state.value.metadata!!
+        assertFalse(vm.state.value.metadataJsonInvalid)
+        assertEquals("LONG_FAST", meta.modem.presetName)
+        assertEquals(ValueSource.USER_PROVIDED, meta.provenanceOf(MetadataPaths.PRESET))
+        assertEquals(target, meta.transmitter.position)
+        assertEquals(ValueSource.MEASURED, meta.provenanceOf(MetadataPaths.TX_POSITION))
+        assertEquals(RangeTestKml.ORIGIN_KML_TARGET, meta.metadataOrigin[MetadataPaths.TX_POSITION])
+
+        vm.loadMetadataJson("not json")
+        assertTrue(vm.state.value.metadataJsonInvalid)
+    }
+
+    @Test
     fun deletingAnImportedSessionDeletesTheStoredRawFile() = runTest(dispatcher) {
         val vm = open(ImportFixtures.CSV_URI)
         vm.confirm()

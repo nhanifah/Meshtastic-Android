@@ -85,8 +85,12 @@ class RangeTestImportViewModel(
      * Replaces the form with a saved metadata JSON (e.g. one exported from an earlier session), provenance included.
      */
     fun loadMetadataJson(text: String) {
-        val id = staged?.storeId ?: return
-        val loaded = runCatching { SessionMetadata.fromJson(text).copy(sessionId = id) }.getOrNull()
+        val current = staged ?: return
+        val fromFile = repository.initialMetadata(current)
+        val loaded = runCatching {
+            MetadataEditor.mergeLoaded(fromFile, SessionMetadata.fromJson(text).copy(sessionId = current.storeId))
+        }
+            .getOrNull()
         stateFlow.update { s ->
             if (loaded == null) {
                 s.copy(metadataJsonInvalid = true)
