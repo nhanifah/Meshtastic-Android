@@ -118,7 +118,7 @@ internal fun CountsCard(
 @Composable
 internal fun SignalCard(stats: SessionStatistics, units: MeasurementSystem, modifier: Modifier = Modifier) {
     SectionCard(stringResource(Res.string.range_test_signal), modifier) {
-        KeyValue(stringResource(Res.string.rssi), orNotAvailable(minMedianMax(stats.rssiDbm, "dBm", 0)))
+        KeyValue(stringResource(Res.string.rssi), orNotAvailable(minMedianMax(stats.rssiDbm, "dBm", 1)))
         KeyValue(stringResource(Res.string.snr), orNotAvailable(minMedianMax(stats.snrDb, "dB", 1)))
         KeyValue(stringResource(Res.string.range_test_dist_reported), distanceRange(stats.reportedDistanceM, units))
         KeyValue(stringResource(Res.string.range_test_dist_calculated), distanceRange(stats.calculatedDistanceM, units))
