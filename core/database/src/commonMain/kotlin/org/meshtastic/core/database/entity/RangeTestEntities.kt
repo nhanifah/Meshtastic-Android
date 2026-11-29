@@ -51,11 +51,20 @@ data class RangeTestSessionEntity(
     @ColumnInfo(name = "beacons_confirmed") val beaconsConfirmed: Int? = null,
     /** Sender runs: beacons that could not be sent, or that the radio gave up on without confirmation. */
     @ColumnInfo(name = "beacons_failed") val beaconsFailed: Int? = null,
+    /**
+     * Imported sessions only: the id of the stored source file (CSV or KML) in the range-test import store, which keeps
+     * the raw bytes, the normalized measurements and the session metadata. Null for sessions recorded in the app.
+     */
+    @ColumnInfo(name = "import_id") val importId: String? = null,
 )
 
 /** True for a stationary sender's own log; kept outside the entity so Room does not map it to a column. */
 val RangeTestSessionEntity.isSender: Boolean
     get() = role == RangeTestSessionRole.SENDER
+
+/** True for a session imported from a file rather than recorded in the app. */
+val RangeTestSessionEntity.isImported: Boolean
+    get() = importId != null
 
 /** Which side of a range test a [RangeTestSessionEntity] was recorded on. */
 object RangeTestSessionRole {

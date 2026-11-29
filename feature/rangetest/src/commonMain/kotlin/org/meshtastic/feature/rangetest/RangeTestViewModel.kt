@@ -26,6 +26,7 @@ import org.meshtastic.core.database.dao.RangeTestDao
 import org.meshtastic.core.database.entity.RangeTestSessionEntity
 import org.meshtastic.core.ui.viewmodel.safeLaunch
 import org.meshtastic.core.ui.viewmodel.stateInWhileSubscribed
+import org.meshtastic.feature.rangetest.importer.RangeTestImportRepository
 
 /**
  * Backs the Range Test hub and the two live screens: the receiver's recording, the sender's beacon run, and the list of
@@ -37,6 +38,7 @@ class RangeTestViewModel(
     private val sender: RangeTestBeaconSender,
     private val channels: RangeTestChannels,
     private val rangeTestDao: RangeTestDao,
+    private val importRepository: RangeTestImportRepository,
     localeUnitsProvider: LocaleUnitsProvider,
 ) : ViewModel() {
 
@@ -80,6 +82,7 @@ class RangeTestViewModel(
 
     fun deleteSession(sessionId: Long) {
         if (recorder.state.value.sessionId == sessionId) return
-        safeLaunch(tag = "rangeTestDelete") { rangeTestDao.deleteSession(sessionId) }
+        // An imported session takes its stored raw file with it: nothing private is left behind.
+        safeLaunch(tag = "rangeTestDelete") { importRepository.deleteSession(sessionId) }
     }
 }

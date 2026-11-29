@@ -83,6 +83,7 @@ fun MapLibreRangeTestMap(
         rememberSecondaryMapState(basemaps, CameraPosition(center = center, zoom = DETAIL_ZOOM)) {
             data.heat?.let { HeatLayer(it) }
             TrackLayer(data)
+            RangeTestPointLayers(data.points)
             data.sender?.let { PinLayer("rangetest-sender", it, MapColors.DiscoveryUser) }
             data.receiver?.let { PinLayer("rangetest-receiver", it, RangeTestReceiverColor) }
         }

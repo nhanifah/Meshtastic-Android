@@ -41,6 +41,13 @@ interface RangeTestDao {
     fun getSessions(): Flow<List<RangeTestSessionEntity>>
 
     @Query("SELECT * FROM range_test_session WHERE id = :sessionId")
+    suspend fun getSession(sessionId: Long): RangeTestSessionEntity?
+
+    /** Sessions of this database created from the stored import [importId]. */
+    @Query("SELECT * FROM range_test_session WHERE import_id = :importId")
+    suspend fun getSessionsByImportId(importId: String): List<RangeTestSessionEntity>
+
+    @Query("SELECT * FROM range_test_session WHERE id = :sessionId")
     fun getSessionFlow(sessionId: Long): Flow<RangeTestSessionEntity?>
 
     /** Sessions left open by a process death; closed on the next start and when the app comes back. */

@@ -27,12 +27,13 @@ object RangeTestExport {
     private const val CSV_HEADER =
         "time_millis,kind,seq,latitude,longitude,accuracy_m,location_source,rssi,snr,hops,distance_m\n"
 
-    fun writeCsv(sink: BufferedSink, samples: List<RangeTestSampleEntity>) {
+    /** [timed] false (untimed KML import): `time_millis` stays empty, since Room holds only a recording-order key. */
+    fun writeCsv(sink: BufferedSink, samples: List<RangeTestSampleEntity>, timed: Boolean = true) {
         sink.writeUtf8(CSV_HEADER)
         samples.forEach { s ->
             sink.writeUtf8(
                 listOf(
-                    s.timeMillis,
+                    s.timeMillis.takeIf { timed },
                     s.kind,
                     s.seq,
                     s.latitude,
