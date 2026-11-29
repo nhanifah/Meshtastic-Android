@@ -38,14 +38,19 @@ import org.meshtastic.core.di.CoroutineDispatchers
 import org.meshtastic.core.repository.FileService
 import org.meshtastic.core.ui.util.RangeTestMapData
 import org.meshtastic.core.ui.util.RangeTestMapPin
+import org.meshtastic.core.ui.util.RangeTestPointClass
 import org.meshtastic.core.ui.viewmodel.safeLaunch
 import org.meshtastic.core.ui.viewmodel.stateInWhileSubscribed
+import org.meshtastic.feature.rangetest.importer.RangeTestImportRepository
 
 /** User-adjustable map presentation. */
 data class RangeTestMapSettings(
     val metric: RangeTestMetric = RangeTestMetric.SNR,
     val includeRelayed: Boolean = false,
     val showRoute: Boolean = true,
+    val view: RangeTestMapView = RangeTestMapView.HEATMAP,
+    /** Point classes the user switched off in the points view. */
+    val hiddenClasses: Set<RangeTestPointClass> = emptySet(),
 )
 
 data class RangeTestMapUiState(
@@ -53,6 +58,7 @@ data class RangeTestMapUiState(
     val settings: RangeTestMapSettings = RangeTestMapSettings(),
     val mapData: RangeTestMapData = RangeTestMapData(),
     val summary: RangeTestSummary = RangeTestSummary(),
+    val pointCounts: Map<RangeTestPointClass, Int> = emptyMap(),
     val live: RangeTestRecorderState? = null,
     val loading: Boolean = true,
 )
@@ -68,6 +74,7 @@ private data class RangeTestRendered(
     val settings: RangeTestMapSettings,
     val mapData: RangeTestMapData,
     val summary: RangeTestSummary,
+    val pointCounts: Map<RangeTestPointClass, Int>,
 )
 
 @KoinViewModel
@@ -75,6 +82,7 @@ class RangeTestMapViewModel(
     @InjectedParam private val sessionId: Long,
     private val rangeTestDao: RangeTestDao,
     private val fileService: FileService,
+    private val importRepository: RangeTestImportRepository,
     recorder: RangeTestRecorder,
     localeUnitsProvider: LocaleUnitsProvider,
     dispatchers: CoroutineDispatchers,
@@ -107,16 +115,22 @@ class RangeTestMapViewModel(
                 session = session,
                 settings = settings,
                 mapData =
-                RangeTestGrid.mapData(
-                    samples = samples,
-                    sender = sender,
-                    receiver = null,
-                    metric = settings.metric,
-                    includeRelayed = settings.includeRelayed,
-                    showRoute = settings.showRoute,
-                    version = version,
-                ),
+                when (settings.view) {
+                    RangeTestMapView.POINTS -> RangeTestPoints.mapData(samples, sender, settings)
+
+                    RangeTestMapView.HEATMAP ->
+                        RangeTestGrid.mapData(
+                            samples = samples,
+                            sender = sender,
+                            receiver = null,
+                            metric = settings.metric,
+                            includeRelayed = settings.includeRelayed,
+                            showRoute = settings.showRoute,
+                            version = version,
+                        )
+                },
                 summary = RangeTestGrid.summary(samples),
+                pointCounts = RangeTestPoints.counts(samples),
             )
         }
             .flowOn(dispatchers.default)
@@ -130,6 +144,7 @@ class RangeTestMapViewModel(
                 settings = r.settings,
                 mapData = r.mapData.copy(receiver = receiver),
                 summary = r.summary,
+                pointCounts = r.pointCounts,
                 live = live,
                 loading = false,
             )
@@ -142,10 +157,21 @@ class RangeTestMapViewModel(
 
     fun setShowRoute(show: Boolean) = settings.update { it.copy(showRoute = show) }
 
+    fun setView(view: RangeTestMapView) = settings.update { it.copy(view = view) }
+
+    fun togglePointClass(pointClass: RangeTestPointClass) = settings.update {
+        val hidden = it.hiddenClasses
+        it.copy(hiddenClasses = if (pointClass in hidden) hidden - pointClass else hidden + pointClass)
+    }
+
     fun exportCsv(uri: CommonUri) {
         safeLaunch(tag = "rangeTestExportCsv") {
             val samples = rangeTestDao.getSamplesSnapshot(sessionId)
-            report(fileService.write(uri) { sink -> RangeTestExport.writeCsv(sink, samples) })
+            // Untimed imports (KML) hold a recording-order key in time_millis: never export it as a time.
+            val timed =
+                rangeTestDao.getSession(sessionId)?.importId?.let { importRepository.record(it)?.timestampsAvailable }
+                    ?: true
+            report(fileService.write(uri) { sink -> RangeTestExport.writeCsv(sink, samples, timed) })
         }
     }
 

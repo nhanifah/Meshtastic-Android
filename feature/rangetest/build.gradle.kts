@@ -15,7 +15,10 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-plugins { alias(libs.plugins.meshtastic.kmp.feature) }
+plugins {
+    alias(libs.plugins.meshtastic.kmp.feature)
+    alias(libs.plugins.meshtastic.kotlinx.serialization)
+}
 
 kotlin {
     jvm()
@@ -36,12 +39,16 @@ kotlin {
             implementation(projects.core.navigation)
             implementation(projects.core.repository)
             implementation(projects.core.resources)
+            implementation(projects.core.rfsim)
             implementation(projects.core.ui)
 
             implementation(libs.meshtastic.protobufs)
             implementation(libs.okio)
         }
 
-        commonTest.dependencies { implementation(libs.kotlinx.coroutines.test) }
+        commonTest.dependencies {
+            implementation(libs.kotlinx.coroutines.test)
+            implementation(libs.okio.fakefilesystem)
+        }
     }
 }

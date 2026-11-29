@@ -98,6 +98,7 @@ import org.meshtastic.core.ui.util.rememberSaveFileLauncher
 import org.meshtastic.feature.rangetest.RangeTestExportResult
 import org.meshtastic.feature.rangetest.RangeTestHeatmap
 import org.meshtastic.feature.rangetest.RangeTestMapSettings
+import org.meshtastic.feature.rangetest.RangeTestMapView
 import org.meshtastic.feature.rangetest.RangeTestMapViewModel
 import org.meshtastic.feature.rangetest.RangeTestMetric
 import org.meshtastic.feature.rangetest.RangeTestSummary
@@ -147,13 +148,18 @@ fun RangeTestMapScreen(viewModel: RangeTestMapViewModel, onNavigateUp: () -> Uni
                 panelModifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                MapViewSelector(state.settings.view, viewModel::setView)
                 Controls(
                     settings = state.settings,
                     onMetric = viewModel::setMetric,
                     onIncludeRelayedChange = viewModel::setIncludeRelayed,
                     onShowRouteChange = viewModel::setShowRoute,
                 )
-                Legend()
+                if (state.settings.view == RangeTestMapView.POINTS) {
+                    PointsLegend(state.pointCounts, state.settings.hiddenClasses, viewModel::togglePointClass)
+                } else {
+                    Legend()
+                }
                 HorizontalDivider()
                 SummaryBlock(state.summary, units)
             }
@@ -261,11 +267,14 @@ private fun Controls(
                 onClick = { onShowRouteChange(!settings.showRoute) },
                 label = { Text(stringResource(Res.string.range_test_route)) },
             )
-            FilterChip(
-                selected = settings.includeRelayed,
-                onClick = { onIncludeRelayedChange(!settings.includeRelayed) },
-                label = { Text(stringResource(Res.string.range_test_include_relayed)) },
-            )
+            // Relayed beacons have their own symbol in the points view; this switch shapes the heatmap only.
+            if (settings.view == RangeTestMapView.HEATMAP) {
+                FilterChip(
+                    selected = settings.includeRelayed,
+                    onClick = { onIncludeRelayedChange(!settings.includeRelayed) },
+                    label = { Text(stringResource(Res.string.range_test_include_relayed)) },
+                )
+            }
         }
     }
 }

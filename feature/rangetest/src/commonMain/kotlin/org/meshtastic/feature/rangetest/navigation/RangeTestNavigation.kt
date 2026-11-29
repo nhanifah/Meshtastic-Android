@@ -16,6 +16,8 @@
  */
 package org.meshtastic.feature.rangetest.navigation
 
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.dropUnlessResumed
 import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavBackStack
@@ -27,6 +29,10 @@ import org.meshtastic.feature.rangetest.RangeTestMapViewModel
 import org.meshtastic.feature.rangetest.RangeTestRole
 import org.meshtastic.feature.rangetest.RangeTestViewModel
 import org.meshtastic.feature.rangetest.RangeTestWizardViewModel
+import org.meshtastic.feature.rangetest.analysis.RangeTestDashboardViewModel
+import org.meshtastic.feature.rangetest.importer.RangeTestImportViewModel
+import org.meshtastic.feature.rangetest.ui.RangeTestDashboardScreen
+import org.meshtastic.feature.rangetest.ui.RangeTestImportScreen
 import org.meshtastic.feature.rangetest.ui.RangeTestMapScreen
 import org.meshtastic.feature.rangetest.ui.RangeTestReceiverScreen
 import org.meshtastic.feature.rangetest.ui.RangeTestScreen
@@ -43,8 +49,11 @@ fun EntryProviderScope<NavKey>.rangeTestGraph(backStack: NavBackStack<NavKey>) {
             onOpenSender = { backStack.add(RangeTestRoute.RangeTestSender) },
             onOpenReceiver = { backStack.add(RangeTestRoute.RangeTestReceiver) },
             onOpenMap = { sessionId -> backStack.add(RangeTestRoute.RangeTestMap(sessionId)) },
+            onOpenDashboard = { sessionId -> backStack.add(RangeTestRoute.RangeTestDashboard(sessionId)) },
+            onImportFile = { uri -> backStack.add(RangeTestRoute.RangeTestImport(uri)) },
         )
     }
+    rangeTestAnalysisEntries(backStack)
     entry<RangeTestRoute.RangeTestWizard> {
         RangeTestWizardScreen(
             viewModel = koinViewModel<RangeTestWizardViewModel>(),
@@ -82,6 +91,35 @@ fun EntryProviderScope<NavKey>.rangeTestGraph(backStack: NavBackStack<NavKey>) {
         RangeTestMapScreen(
             viewModel = koinViewModel<RangeTestMapViewModel> { parametersOf(route.sessionId) },
             onNavigateUp = dropUnlessResumed { backStack.removeLastOrNull() },
+        )
+    }
+}
+
+/** Import preview and session dashboard. */
+private fun EntryProviderScope<NavKey>.rangeTestAnalysisEntries(backStack: NavBackStack<NavKey>) {
+    entry<RangeTestRoute.RangeTestImport> { route ->
+        RangeTestImportScreen(
+            viewModel = koinViewModel<RangeTestImportViewModel>(key = route.uri) { parametersOf(route.uri) },
+            onNavigateUp = dropUnlessResumed { backStack.removeLastOrNull() },
+            onShowImportedSession = { sessionId ->
+                // The preview is done: the dashboard takes its place, so Back returns to the hub.
+                backStack.removeLastOrNull()
+                backStack.add(RangeTestRoute.RangeTestDashboard(sessionId))
+            },
+            onOpenSession = { sessionId ->
+                backStack.removeLastOrNull()
+                backStack.add(RangeTestRoute.RangeTestDashboard(sessionId))
+            },
+        )
+    }
+    entry<RangeTestRoute.RangeTestDashboard> { route ->
+        val hub = koinViewModel<RangeTestViewModel>()
+        val units by hub.units.collectAsStateWithLifecycle()
+        RangeTestDashboardScreen(
+            viewModel = koinViewModel<RangeTestDashboardViewModel> { parametersOf(route.sessionId) },
+            units = units,
+            onNavigateUp = dropUnlessResumed { backStack.removeLastOrNull() },
+            onOpenMap = { sessionId -> backStack.add(RangeTestRoute.RangeTestMap(sessionId)) },
         )
     }
 }

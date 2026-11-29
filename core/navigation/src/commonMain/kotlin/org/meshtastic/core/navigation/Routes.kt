@@ -286,4 +286,10 @@ sealed interface RangeTestRoute : Route {
     @Serializable data object RangeTestReceiver : RangeTestRoute
 
     @Serializable data class RangeTestMap(val sessionId: Long) : RangeTestRoute
+
+    /** Preview and metadata form for a picked range-test CSV or KML file ([uri]), before it is stored. */
+    @Serializable data class RangeTestImport(val uri: String) : RangeTestRoute
+
+    /** Session statistics, PDR and charts of one receiver session (recorded or imported). */
+    @Serializable data class RangeTestDashboard(val sessionId: Long) : RangeTestRoute
 }

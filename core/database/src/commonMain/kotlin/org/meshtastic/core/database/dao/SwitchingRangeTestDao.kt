@@ -41,6 +41,13 @@ class SwitchingRangeTestDao(private val dbManager: DatabaseProvider) : RangeTest
     override fun getSessions(): Flow<List<RangeTestSessionEntity>> =
         dbManager.observeCurrentDb("RangeTestDao.getSessions") { it.rangeTestDao().getSessions() }
 
+    override suspend fun getSession(sessionId: Long): RangeTestSessionEntity? = dbManager.withDb {
+        it.rangeTestDao().getSession(sessionId)
+    }
+
+    override suspend fun getSessionsByImportId(importId: String): List<RangeTestSessionEntity> =
+        dbManager.withDb { it.rangeTestDao().getSessionsByImportId(importId) }.orEmpty()
+
     override fun getSessionFlow(sessionId: Long): Flow<RangeTestSessionEntity?> =
         dbManager.observeCurrentDb("RangeTestDao.getSessionFlow") { it.rangeTestDao().getSessionFlow(sessionId) }
 

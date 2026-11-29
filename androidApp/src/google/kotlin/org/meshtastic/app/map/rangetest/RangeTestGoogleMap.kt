@@ -77,6 +77,7 @@ fun RangeTestGoogleMap(data: RangeTestMapData, modifier: Modifier = Modifier) {
         cameraPositionState = cameraState,
     ) {
         data.heat?.let { HeatOverlay(it) }
+        RangeTestGooglePoints(data.points)
         RouteAndPins(data)
     }
 }
