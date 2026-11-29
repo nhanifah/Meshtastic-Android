@@ -352,7 +352,8 @@ class RealDataEvaluationTest {
             s.buildings.filter { Polygons.contains(it.ring, org.meshtastic.core.rfsim.geo.Vec2(local.x, local.y)) }
         (s.terrain as? BareEarthTerrain)?.let { bare -> bareEarth(bare, tx) }
         out.line(
-            "TX: ground ${ground?.let { f(it, 1) }} m (EGM2008), antenna ${EvalConfig.TX_HEIGHT_AGL_M} m above it; " +
+            "TX: ground ${ground?.let { f(it, 1) }} m (EGM2008), variant ${EvalConfig.variant}, antenna " +
+                "${f(EvalConfig.txHeightAglM, 1)} m above it (floor-count height ${f(EvalConfig.floor19AglM, 1)} m); " +
                 "OSM footprints containing TX: " +
                 host.joinToString {
                     "${it.source.id} h=${f(it.source.heightM, 1)} m (${it.source.heightSource}) " +
