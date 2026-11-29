@@ -49,6 +49,19 @@ data class StationInfo(
     val altitudeDatum: VerticalDatum = VerticalDatum.UNKNOWN,
     val stationary: Boolean? = null,
     val profile: DeviceProfile? = null,
+    /** Id of an `antenna.AntennaProfile` (pattern + orientation) used at this station, when known. */
+    val antennaProfileId: String? = null,
+    /** Free-text pointing target as the user stated it (e.g. "toward Kemanggisan"); resolved to an azimuth later. */
+    val antennaPointingTarget: String? = null,
+    /** How the antenna is mounted: mast, rooftop, handheld, body-worn bag... */
+    val mounting: String? = null,
+    /** True when the radio is carried against a person's body: expect body loss and pattern distortion. */
+    val bodyWorn: Boolean? = null,
+    /** Walking, bicycle, motorcycle, car, stationary... */
+    val mobilityType: String? = null,
+    /** User-stated typical speed, km/h. Never used to invent timestamps. */
+    val typicalSpeedKmh: Double? = null,
+    val indoorOutdoor: String? = null,
 )
 
 /** LoRa modem settings shared by both ends. Frequencies in MHz, bandwidth in kHz. */

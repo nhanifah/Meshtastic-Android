@@ -1,2 +1,3 @@
 src/jvmTest/resources/rangetest-8.csv
 src/jvmTest/resources/*.kml
+src/jvmTest/resources/*.meta.json
