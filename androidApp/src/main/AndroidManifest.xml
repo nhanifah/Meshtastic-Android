@@ -141,6 +141,10 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="geo" />
         </intent>
+        <!-- ATAK mode opens ATAK after saving its connection package. -->
+        <package android:name="com.atakmap.app.civ" />
+        <package android:name="com.atakmap.app.mil" />
+        <package android:name="com.atakmap.app" />
     </queries>
 
     <application

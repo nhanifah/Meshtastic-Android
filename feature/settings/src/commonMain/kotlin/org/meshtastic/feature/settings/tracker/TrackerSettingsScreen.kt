@@ -35,10 +35,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.jetbrains.compose.resources.stringResource
+import org.meshtastic.core.repository.TrackerColorMode
 import org.meshtastic.core.repository.TrackerSettings
 import org.meshtastic.core.resources.Res
 import org.meshtastic.core.resources.duration_hours_short
 import org.meshtastic.core.resources.duration_minutes_short
+import org.meshtastic.core.resources.tracker_color_aprs
+import org.meshtastic.core.resources.tracker_color_mode
+import org.meshtastic.core.resources.tracker_color_node
 import org.meshtastic.core.resources.tracker_enabled
 import org.meshtastic.core.resources.tracker_enabled_summary
 import org.meshtastic.core.resources.tracker_show_direction
@@ -48,6 +52,7 @@ import org.meshtastic.core.resources.tracker_show_jumps
 import org.meshtastic.core.resources.tracker_show_jumps_summary
 import org.meshtastic.core.resources.tracker_tail_length
 import org.meshtastic.core.resources.tracker_title
+import org.meshtastic.core.ui.component.DropDownPreference
 import org.meshtastic.core.ui.component.MainAppBar
 import org.meshtastic.core.ui.component.SwitchPreference
 import org.meshtastic.feature.settings.component.ExpressiveSection
@@ -87,6 +92,7 @@ fun TrackerSettingsScreen(
                 onShowDotsChange = viewModel::setShowDots,
                 onShowDirectionChange = viewModel::setShowDirection,
                 onShowJumpsChange = viewModel::setShowJumps,
+                onColorModeChange = viewModel::setColorMode,
             )
         }
     }
@@ -101,6 +107,7 @@ internal fun TrackerSettingsContent(
     onShowDotsChange: (Boolean) -> Unit,
     onShowDirectionChange: (Boolean) -> Unit,
     onShowJumpsChange: (Boolean) -> Unit,
+    onColorModeChange: (TrackerColorMode) -> Unit = {},
 ) {
     ExpressiveSection(title = stringResource(Res.string.tracker_title)) {
         SwitchPreference(
@@ -116,6 +123,18 @@ internal fun TrackerSettingsContent(
             tailMinutes = settings.tailMinutes,
             enabled = settings.enabled,
             onTailMinutesChange = onTailMinutesChange,
+        )
+        DropDownPreference(
+            title = stringResource(Res.string.tracker_color_mode),
+            enabled = settings.enabled,
+            selectedItem = settings.colorMode,
+            onItemSelected = onColorModeChange,
+            itemLabel = { mode ->
+                when (mode) {
+                    TrackerColorMode.APRS -> stringResource(Res.string.tracker_color_aprs)
+                    TrackerColorMode.NODE -> stringResource(Res.string.tracker_color_node)
+                }
+            },
         )
         SwitchPreference(
             title = stringResource(Res.string.tracker_show_dots),

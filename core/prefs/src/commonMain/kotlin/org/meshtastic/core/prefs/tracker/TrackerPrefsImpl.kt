@@ -21,6 +21,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.SharingStarted
@@ -31,6 +32,7 @@ import kotlinx.coroutines.launch
 import org.koin.core.annotation.Single
 import org.meshtastic.core.di.CoroutineDispatchers
 import org.meshtastic.core.prefs.di.UiDataStore
+import org.meshtastic.core.repository.TrackerColorMode
 import org.meshtastic.core.repository.TrackerPrefs
 import org.meshtastic.core.repository.TrackerSettings
 
@@ -52,6 +54,8 @@ class TrackerPrefsImpl(private val dataStore: UiDataStore, dispatchers: Coroutin
         showDots = this[KEY_SHOW_DOTS] ?: true,
         showDirection = this[KEY_SHOW_DIRECTION] ?: true,
         showJumps = this[KEY_SHOW_JUMPS] ?: true,
+        colorMode =
+        TrackerColorMode.entries.firstOrNull { it.name == this[KEY_COLOR_MODE] } ?: TrackerColorMode.APRS,
     )
 
     private fun MutablePreferences.write(settings: TrackerSettings) {
@@ -60,6 +64,7 @@ class TrackerPrefsImpl(private val dataStore: UiDataStore, dispatchers: Coroutin
         this[KEY_SHOW_DOTS] = settings.showDots
         this[KEY_SHOW_DIRECTION] = settings.showDirection
         this[KEY_SHOW_JUMPS] = settings.showJumps
+        this[KEY_COLOR_MODE] = settings.colorMode.name
     }
 
     companion object {
@@ -68,5 +73,6 @@ class TrackerPrefsImpl(private val dataStore: UiDataStore, dispatchers: Coroutin
         private val KEY_SHOW_DOTS = booleanPreferencesKey("tracker_show_dots")
         private val KEY_SHOW_DIRECTION = booleanPreferencesKey("tracker_show_direction")
         private val KEY_SHOW_JUMPS = booleanPreferencesKey("tracker_show_jumps")
+        private val KEY_COLOR_MODE = stringPreferencesKey("tracker_color_mode")
     }
 }

@@ -61,9 +61,9 @@ class TrackerSettingsViewModelTest {
     }
 
     @Test
-    fun `the offered tail lengths run from five minutes to eighteen hours`() {
+    fun `the offered tail lengths run from five minutes to seventy-two hours as aprs dot to offers`() {
         assertEquals(5, TrackerSettings.TAIL_MINUTES_OPTIONS.first())
-        assertEquals(18 * 60, TrackerSettings.TAIL_MINUTES_OPTIONS.last())
+        assertEquals(72 * 60, TrackerSettings.TAIL_MINUTES_OPTIONS.last())
         assertEquals(TrackerSettings.TAIL_MINUTES_OPTIONS.sorted(), TrackerSettings.TAIL_MINUTES_OPTIONS)
     }
 }

@@ -53,6 +53,7 @@ import org.meshtastic.feature.settings.appfunctions.AppFunctionsSettingsScreen
 import org.meshtastic.feature.settings.appfunctions.AppFunctionsSettingsViewModel
 import org.meshtastic.feature.settings.appupdate.AppUpdateScreen
 import org.meshtastic.feature.settings.appupdate.AppUpdateViewModel
+import org.meshtastic.feature.settings.atak.AtakModeScreen
 import org.meshtastic.feature.settings.debugging.DebugScreen
 import org.meshtastic.feature.settings.debugging.DebugViewModel
 import org.meshtastic.feature.settings.filter.FilterSettingsScreen
@@ -456,6 +457,13 @@ fun EntryProviderScope<NavKey>.settingsGraph(
         NodeListScreen(
             settingsViewModel = settingsViewModel,
             onNavigateUp = dropUnlessResumed { backStack.removeLastOrNull() },
+        )
+    }
+
+    entry<SettingsRoute.AtakMode> {
+        AtakModeScreen(
+            onNavigateUp = dropUnlessResumed { backStack.removeLastOrNull() },
+            onOpenDeviceConfig = { backStack.add(SettingsRoute.Device) },
         )
     }
 

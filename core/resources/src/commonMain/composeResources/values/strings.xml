@@ -154,6 +154,25 @@
     <string name="archived_channel_read_only">This channel is no longer set up on your radio. Its messages are kept here, but you can't send or react.</string>
     <string name="are_you_sure">Are you sure?</string>
     <string name="are_you_sure_change_default">Are you sure you want to change to the default channel?</string>
+    <!-- ATAK -->
+    <string name="atak_hud_center">CTR</string>
+    <string name="atak_hud_range_bearing">RNG %1$s · BRG %2$s°</string>
+    <string name="atak_hud_self">SELF</string>
+    <string name="atak_mode_atak_missing">ATAK is not installed on this device. Open ATAK and import Meshtastic_TAK_Server.zip from where you saved it.</string>
+    <string name="atak_mode_connection">ATAK connection</string>
+    <string name="atak_mode_intro">Use the mesh from ATAK. The built-in TAK server connects ATAK to your radio, and the tactical map shows grid references the way ATAK does.</string>
+    <string name="atak_mode_open_atak">Open ATAK</string>
+    <string name="atak_mode_role">Set the radio role to TAK</string>
+    <string name="atak_mode_role_summary">Opens the device settings. The TAK and TAK Tracker roles send position reports that suit ATAK, and change what the radio broadcasts.</string>
+    <string name="atak_mode_saved">Package saved and ATAK opened. In ATAK, import Meshtastic_TAK_Server.zip to connect.</string>
+    <string name="atak_mode_setup">Set up ATAK</string>
+    <string name="atak_mode_setup_summary">Turns on the TAK server and Mesh → CoT, saves the connection package, then opens ATAK to import it.</string>
+    <string name="atak_mode_status_off">TAK server off</string>
+    <string name="atak_mode_status_running">TAK server running · ATAK clients: %1$d</string>
+    <string name="atak_mode_summary">Tactical map and one-tap ATAK setup</string>
+    <string name="atak_mode_tactical">Tactical map</string>
+    <string name="atak_mode_tactical_summary">A crosshair at the centre of the map with its MGRS grid reference, your own MGRS position, and the range and bearing from you to the crosshair</string>
+    <string name="atak_mode_title">ATAK mode</string>
     <string name="audio">Audio</string>
     <string name="audio_config">Audio Config</string>
     <string name="available_pins">Available pins</string>
@@ -2341,10 +2360,13 @@
     <string name="track_and_share_locations">Track and Share Locations</string>
     <string name="track_point">track point</string>
     <!-- TRACKER -->
+    <string name="tracker_color_aprs">aprs.to colours</string>
+    <string name="tracker_color_mode">Trail colour</string>
+    <string name="tracker_color_node">Node colour</string>
     <string name="tracker_enabled">Show trails on the map</string>
-    <string name="tracker_enabled_summary">Draw a trail behind every node that moves, in the node\'s own colour</string>
-    <string name="tracker_show_direction">Direction line</string>
-    <string name="tracker_show_direction_summary">A short line ahead of a moving node, pointing where it is heading</string>
+    <string name="tracker_enabled_summary">Draw a trail behind every node that moves, the way aprs.to does</string>
+    <string name="tracker_show_direction">Dead reckoning line</string>
+    <string name="tracker_show_direction_summary">A dashed line ahead of a moving node that grows from its last position at its speed and heading, for up to 15 minutes</string>
     <string name="tracker_show_dots">Dot on every position</string>
     <string name="tracker_show_jumps">Dashed jumps</string>
     <string name="tracker_show_jumps_summary">A dashed line where a node went quiet for a long time or moved too far to have travelled there</string>

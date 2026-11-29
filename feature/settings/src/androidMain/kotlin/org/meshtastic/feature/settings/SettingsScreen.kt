@@ -58,6 +58,8 @@ import org.meshtastic.core.resources.Res
 import org.meshtastic.core.resources.app_functions_settings
 import org.meshtastic.core.resources.app_functions_settings_summary
 import org.meshtastic.core.resources.app_settings
+import org.meshtastic.core.resources.atak_mode_summary
+import org.meshtastic.core.resources.atak_mode_title
 import org.meshtastic.core.resources.bottom_nav_settings
 import org.meshtastic.core.resources.clone_manager_summary
 import org.meshtastic.core.resources.clone_manager_title
@@ -81,6 +83,7 @@ import org.meshtastic.core.ui.icon.HelpOutline
 import org.meshtastic.core.ui.icon.List
 import org.meshtastic.core.ui.icon.MeshtasticIcons
 import org.meshtastic.core.ui.icon.Mic
+import org.meshtastic.core.ui.icon.MyLocation
 import org.meshtastic.core.ui.icon.PhoneAndroid
 import org.meshtastic.core.ui.icon.Route
 import org.meshtastic.core.ui.icon.SettingsRemote
@@ -329,6 +332,13 @@ fun SettingsScreen(
                         leadingIcon = MeshtasticIcons.Route,
                     ) {
                         onNavigate(SettingsRoute.Tracker)
+                    }
+                    ListItem(
+                        text = stringResource(Res.string.atak_mode_title),
+                        supportingText = stringResource(Res.string.atak_mode_summary),
+                        leadingIcon = MeshtasticIcons.MyLocation,
+                    ) {
+                        onNavigate(SettingsRoute.AtakMode)
                     }
                     // Wi-Fi provisioning reaches the device over BLE.
                     if (isBluetoothSupported()) {

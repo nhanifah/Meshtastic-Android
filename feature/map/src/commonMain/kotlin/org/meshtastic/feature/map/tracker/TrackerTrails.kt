@@ -36,8 +36,11 @@ data class TrailPoint(val latitude: Double, val longitude: Double, val timeSecon
  */
 data class TrailSegment(val points: List<TrailPoint>, val jump: Boolean)
 
-/** The line drawn ahead of a moving node, from its newest fix towards where it is heading. */
-data class DirectionLine(val from: TrailPoint, val toLatitude: Double, val toLongitude: Double, val headingDeg: Double)
+/**
+ * How a moving node is travelling at its newest fix: where that fix is, how fast and which way. The map projects a
+ * dead-reckoning line from it, the way aprs.to does, that grows with the time since the fix.
+ */
+data class TrailMotion(val from: TrailPoint, val speedMetersPerSecond: Double, val headingDeg: Double)
 
 /** Everything the tracker draws for one node. */
 data class NodeTrail(
@@ -46,9 +49,11 @@ data class NodeTrail(
     val points: List<TrailPoint>,
     val segments: List<TrailSegment>,
     /** Present only while the node is moving and was heard recently enough for its heading to still mean something. */
-    val direction: DirectionLine?,
+    val motion: TrailMotion?,
     /** Metres per second over the newest travelled leg, or the node's own reported speed when it sent one. */
     val speedMetersPerSecond: Double?,
+    /** When the newest fix reached us (epoch seconds), so the map can ripple a fix that has just been heard. */
+    val lastReceivedSeconds: Long,
 )
 
 /**
@@ -66,13 +71,8 @@ data class TrackerRules(
     val jumpSpeedMetersPerSecond: Double = JUMP_SPEED_MPS,
     /** Slower than this, a node is parked, however its fixes wander. */
     val movingSpeedMetersPerSecond: Double = MOVING_SPEED_MPS,
-    /** A node not heard for this long gets no direction line: its heading is history by now. */
-    val directionMaxAgeSeconds: Long = DIRECTION_MAX_AGE_SECONDS,
-    /** The direction line reaches as far as the node would travel in this many seconds... */
-    val directionLookaheadSeconds: Double = DIRECTION_LOOKAHEAD_SECONDS,
-    /** ...but never shorter or longer than these, so it stays visible on foot and sane on a motorway. */
-    val directionMinMeters: Double = DIRECTION_MIN_METERS,
-    val directionMaxMeters: Double = DIRECTION_MAX_METERS,
+    /** The dead-reckoning line stops this long after the fix it starts from, as aprs.to's does at 900 s. */
+    val deadReckoningMaxSeconds: Long = DEAD_RECKONING_MAX_SECONDS,
     /** Newest fixes kept per node; the rest are dropped so one chatty node cannot cost the whole map. */
     val maxPointsPerNode: Int = MAX_POINTS_PER_NODE,
     /** A fix this far in the future is a node with a wrong clock, not a fix to draw. */
@@ -83,10 +83,7 @@ data class TrackerRules(
         const val JUMP_GAP_SECONDS = 30 * 60L
         const val JUMP_SPEED_MPS = 83.0
         const val MOVING_SPEED_MPS = 0.5
-        const val DIRECTION_MAX_AGE_SECONDS = 15 * 60L
-        const val DIRECTION_LOOKAHEAD_SECONDS = 120.0
-        const val DIRECTION_MIN_METERS = 40.0
-        const val DIRECTION_MAX_METERS = 2_000.0
+        const val DEAD_RECKONING_MAX_SECONDS = 900L
         const val MAX_POINTS_PER_NODE = 500
         const val FUTURE_SKEW_SECONDS = 5 * 60L
     }
@@ -101,6 +98,8 @@ data class TrackerFix(
     val groundSpeedKmh: Int? = null,
     /** Degrees true, already scaled out of the protobuf's 1e-5 units; null when the node did not send one. */
     val groundTrackDeg: Double? = null,
+    /** When the fix reached us (epoch seconds); the fix's own time when unknown. */
+    val receivedSeconds: Long = timeSeconds,
 )
 
 /**
@@ -131,13 +130,13 @@ fun buildNodeTrail(
     val segments = segment(points, rules)
     val newest = merged.last()
     val speed = currentSpeed(merged, rules)
-    val direction = directionLine(newest, merged, speed, nowSeconds, rules)
     return NodeTrail(
         nodeNum = nodeNum,
         points = points,
         segments = segments,
-        direction = direction,
+        motion = motion(newest, merged, speed, nowSeconds, rules),
         speedMetersPerSecond = speed,
+        lastReceivedSeconds = inTail.maxOf { it.receivedSeconds },
     )
 }
 
@@ -230,24 +229,22 @@ private fun currentSpeed(fixes: List<TrackerFix>, rules: TrackerRules): Double? 
 }
 
 @Suppress("ReturnCount")
-private fun directionLine(
+private fun motion(
     newest: TrackerFix,
     fixes: List<TrackerFix>,
     speed: Double?,
     nowSeconds: Long,
     rules: TrackerRules,
-): DirectionLine? {
+): TrailMotion? {
     if (speed == null || speed < rules.movingSpeedMetersPerSecond) return null
-    if (nowSeconds - newest.timeSeconds > rules.directionMaxAgeSeconds) return null
+    if (nowSeconds - newest.timeSeconds > rules.deadReckoningMaxSeconds) return null
     val heading =
         newest.groundTrackDeg
             ?: fixes.getOrNull(fixes.lastIndex - 1)?.let { prev ->
                 bearing(prev.latitude, prev.longitude, newest.latitude, newest.longitude)
             }
             ?: return null
-    val length = (speed * rules.directionLookaheadSeconds).coerceIn(rules.directionMinMeters, rules.directionMaxMeters)
-    val (lat, lon) = destinationPoint(newest.latitude, newest.longitude, heading, length)
-    return DirectionLine(from = newest.toPoint(), toLatitude = lat, toLongitude = lon, headingDeg = heading)
+    return TrailMotion(from = newest.toPoint(), speedMetersPerSecond = speed, headingDeg = heading)
 }
 
 private fun TrackerFix.toPoint() = TrailPoint(latitude, longitude, timeSeconds)

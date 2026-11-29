@@ -212,6 +212,9 @@ sealed interface SettingsRoute : Route {
     /** The main map's live tracker: trails behind moving nodes. */
     @Serializable data object Tracker : SettingsRoute
 
+    /** ATAK mode: one-tap ATAK setup and the tactical map. */
+    @Serializable data object AtakMode : SettingsRoute
+
     @Serializable data object DeviceLinks : SettingsRoute
 
     @Serializable data object AppFunctionsSettings : SettingsRoute

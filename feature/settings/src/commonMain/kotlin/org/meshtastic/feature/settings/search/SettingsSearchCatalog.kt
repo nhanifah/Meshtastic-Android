@@ -26,6 +26,7 @@ import org.meshtastic.core.resources.about
 import org.meshtastic.core.resources.acknowledgements
 import org.meshtastic.core.resources.allStringResources
 import org.meshtastic.core.resources.app_settings
+import org.meshtastic.core.resources.atak_mode_title
 import org.meshtastic.core.resources.debug_panel
 import org.meshtastic.core.resources.device_links
 import org.meshtastic.core.resources.filter_settings
@@ -150,6 +151,7 @@ object SettingsSearchCatalog {
         listOf(
             Res.string.node_layout_section_title to SettingsRoute.NodeList,
             Res.string.tracker_title to SettingsRoute.Tracker,
+            Res.string.atak_mode_title to SettingsRoute.AtakMode,
             Res.string.wifi_devices to WifiProvisionRoute.WifiProvision(),
             Res.string.filter_settings to SettingsRoute.FilterSettings,
             Res.string.device_links to SettingsRoute.DeviceLinks,

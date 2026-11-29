@@ -93,6 +93,7 @@ import org.meshtastic.feature.map.maplibre.style.toBaseStyle
 import org.meshtastic.feature.map.maplibre.style.zoomRange
 import org.meshtastic.feature.map.maplibre.tiles.InstallRadarSmoothing
 import org.meshtastic.feature.map.tracker.TrackerViewModel
+import org.meshtastic.feature.map.tracker.trailColors
 import org.meshtastic.feature.map.tracker.visibleTrails
 import kotlin.math.floor
 import kotlin.time.Duration.Companion.seconds
@@ -161,7 +162,8 @@ fun rememberMeshMapState(
         }
     // Trails follow the map's own filters: a node the filter hides takes its trail with it.
     val trails = remember(tracker, visibleNodes) { tracker.visibleTrails(visibleNodes) }
-    val trailColors = remember(visibleNodes) { visibleNodes.associate { it.num to it.colors.second } }
+    val trailColors =
+        remember(visibleNodes, tracker.settings.colorMode) { trailColors(visibleNodes, tracker.settings.colorMode) }
 
     InstallRadarSmoothing()
     val mapState =
@@ -187,7 +189,7 @@ fun rememberMeshMapState(
             }
 
             if (trails.isNotEmpty()) {
-                TrackerLayers(trails = trails, nodeColors = trailColors, settings = tracker.settings)
+                TrackerLayers(trails = trails, trailColors = trailColors, settings = tracker.settings)
             }
 
             MeshMapNodeLayers(

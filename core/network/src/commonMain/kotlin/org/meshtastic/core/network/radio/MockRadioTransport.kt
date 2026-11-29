@@ -504,6 +504,15 @@ class MockRadioTransport(
             delay(LIVE_TICK_MS)
             val peer = scenario.peers[tick % scenario.telemetryPeerCount]
             lifecycle.runIfOpen { callback.handleFromRadio(peer.deviceTelemetryPacket(nextPacketId(), tick).encode()) }
+            // Trackers move, so the map's live tracker has a trail to draw in Demo Mode.
+            scenario.peers
+                .filter { it.role == Config.DeviceConfig.Role.TRACKER }
+                .forEach { tracker ->
+                    val fix = tracker.loopPosition(tick)
+                    lifecycle.runIfOpen {
+                        callback.handleFromRadio(tracker.positionPacket(nextPacketId(), fix).encode())
+                    }
+                }
             val weatherPeer = scenario.peers.firstOrNull { it.environment != null }
             val environment = weatherPeer?.environment
             if (tick % WEATHER_TICK_INTERVAL == 0 && environment != null) {
@@ -586,7 +595,25 @@ class MockRadioTransport(
         }
         .build()
 
-    private fun SimPeer.positionPacket(id: Int, ageSeconds: Int = 0) = FromRadio.Builder()
+    private fun SimPeer.positionPacket(id: Int, ageSeconds: Int = 0) =
+        positionPacket(id, SimPosition(latitude, longitude, altitude), ageSeconds)
+
+    /**
+     * Where a moving peer is at [tick]: once round a loop of [TRACKER_LOOP_METERS] radius about its home every
+     * [TRACKER_LOOP_TICKS] ticks, at about 6 m/s, which is a cyclist rather than a parked node.
+     */
+    private fun SimPeer.loopPosition(tick: Int): SimPosition {
+        val angle = 2 * kotlin.math.PI * (tick % TRACKER_LOOP_TICKS) / TRACKER_LOOP_TICKS
+        val metersPerDegreeLat = 111_320.0
+        val metersPerDegreeLon = metersPerDegreeLat * kotlin.math.cos(latitude * kotlin.math.PI / 180.0)
+        return SimPosition(
+            latitude = latitude + TRACKER_LOOP_METERS * kotlin.math.sin(angle) / metersPerDegreeLat,
+            longitude = longitude + TRACKER_LOOP_METERS * (1 - kotlin.math.cos(angle)) / metersPerDegreeLon,
+            altitude = altitude,
+        )
+    }
+
+    private fun SimPeer.positionPacket(id: Int, fix: SimPosition, ageSeconds: Int = 0) = FromRadio.Builder()
         .also { wb ->
             wb.packet =
                 packet(
@@ -597,8 +624,7 @@ class MockRadioTransport(
                     Data.Builder()
                         .also { wb ->
                             wb.portnum = PortNum.POSITION_APP
-                            wb.payload =
-                                SimPosition(latitude, longitude, altitude).toProto().encode().toByteString()
+                            wb.payload = fix.toProto().encode().toByteString()
                         }
                         .build(),
                 )
@@ -873,6 +899,8 @@ class MockRadioTransport(
         const val SEED_SPACING_MS = 120L
         const val MESSAGE_SPACING_SECONDS = 240
         const val LIVE_TICK_MS = 20_000L
+        const val TRACKER_LOOP_TICKS = 30
+        const val TRACKER_LOOP_METERS = 600.0
         const val WEATHER_TICK_INTERVAL = 3
         const val REPLY_DELAY_MS = 2_500L
         const val ACK_DELAY_MS = 2_000L

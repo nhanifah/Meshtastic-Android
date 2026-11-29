@@ -19,6 +19,7 @@ package org.meshtastic.feature.settings.tracker
 import androidx.lifecycle.ViewModel
 import kotlinx.coroutines.flow.StateFlow
 import org.koin.core.annotation.KoinViewModel
+import org.meshtastic.core.repository.TrackerColorMode
 import org.meshtastic.core.repository.TrackerPrefs
 import org.meshtastic.core.repository.TrackerSettings
 
@@ -37,4 +38,6 @@ class TrackerSettingsViewModel(private val trackerPrefs: TrackerPrefs) : ViewMod
     fun setShowDirection(show: Boolean) = trackerPrefs.update { it.copy(showDirection = show) }
 
     fun setShowJumps(show: Boolean) = trackerPrefs.update { it.copy(showJumps = show) }
+
+    fun setColorMode(mode: TrackerColorMode) = trackerPrefs.update { it.copy(colorMode = mode) }
 }

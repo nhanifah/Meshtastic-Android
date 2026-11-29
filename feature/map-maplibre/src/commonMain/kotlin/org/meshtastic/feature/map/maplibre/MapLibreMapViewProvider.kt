@@ -46,9 +46,13 @@ import org.maplibre.compose.location.rememberDefaultLocationProvider
 import org.maplibre.compose.location.rememberLocationState
 import org.maplibre.compose.location.rememberSystemSettingsLauncher
 import org.maplibre.compose.map.MapState
+import org.meshtastic.core.repository.AtakModePrefs
 import org.meshtastic.core.ui.util.KeepScreenOn
 import org.meshtastic.core.ui.util.MapViewProvider
 import org.meshtastic.feature.map.SharedMapViewModel
+import org.meshtastic.feature.map.atak.HudPoint
+import org.meshtastic.feature.map.atak.TacticalHud
+import org.meshtastic.feature.map.atak.hudPoint
 import org.meshtastic.feature.map.component.ClusterMemberEntry
 import org.meshtastic.feature.map.component.ClusterMembersDialog
 import org.meshtastic.feature.map.component.EditWaypointDialog
@@ -180,6 +184,8 @@ class MapLibreMapViewProvider(
 
             OfflineIndicator(viewModel)
 
+            TacticalHudOverlay(mapState = mapState, viewModel = viewModel)
+
             MapToolbar(
                 basemaps = basemaps,
                 location = location,
@@ -244,6 +250,18 @@ private fun rememberMapScreenMapState(
         // Only when there was nothing stored: a remembered view is the user's own and is not yanked away.
         frameOnNodes = restored.position == null,
     )
+}
+
+/** ATAK mode's tactical readouts over the main map, while the switch in Settings > ATAK mode is on. */
+@Composable
+private fun TacticalHudOverlay(mapState: MapState, viewModel: SharedMapViewModel) {
+    val atakModePrefs: AtakModePrefs = koinInject()
+    val tactical by atakModePrefs.tacticalMap.collectAsStateWithLifecycle()
+    if (!tactical) return
+    val ourNode by viewModel.ourNodeInfo.collectAsStateWithLifecycle()
+    // Read here, not in the screen: the camera moves every frame and only the readout needs to follow it.
+    val target = mapState.cameraPosition.center
+    TacticalHud(center = HudPoint(target.latitude, target.longitude), self = ourNode.hudPoint())
 }
 
 /** The "you're offline" pill, top-start so it never collides with the toolbar's top-center controls. */

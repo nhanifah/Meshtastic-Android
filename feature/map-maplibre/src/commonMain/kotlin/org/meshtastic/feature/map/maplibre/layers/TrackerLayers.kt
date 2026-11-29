@@ -17,14 +17,22 @@
 package org.meshtastic.feature.map.maplibre.layers
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.maplibre.compose.expressions.dsl.asNumber
 import org.maplibre.compose.expressions.dsl.const
 import org.maplibre.compose.expressions.dsl.convertToColor
+import org.maplibre.compose.expressions.dsl.dp
 import org.maplibre.compose.expressions.dsl.feature
 import org.maplibre.compose.expressions.value.LineCap
 import org.maplibre.compose.expressions.value.LineJoin
@@ -35,32 +43,44 @@ import org.maplibre.spatialk.geojson.FeatureCollection
 import org.maplibre.spatialk.geojson.LineString
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
+import org.meshtastic.core.common.util.nowMillis
+import org.meshtastic.core.common.util.nowSeconds
 import org.meshtastic.core.repository.TrackerSettings
 import org.meshtastic.feature.map.maplibre.geojson.rememberFeatureSource
 import org.meshtastic.feature.map.maplibre.geojson.toCssHex
-import org.meshtastic.feature.map.trackFadeAlpha
-import org.meshtastic.feature.map.trackRecency
 import org.meshtastic.feature.map.tracker.NodeTrail
+import org.meshtastic.feature.map.tracker.TrackerRipple
+import org.meshtastic.feature.map.tracker.TrackerZoom
 import org.meshtastic.feature.map.tracker.TrailPoint
+import org.meshtastic.feature.map.tracker.deadReckoningEnd
 
 private const val COLOR_KEY = "color"
 private const val ALPHA_KEY = "alpha"
+private const val RADIUS_KEY = "radius"
 
 /**
- * The tracker's trails on the mesh map: a solid line where a node travelled, a dashed one where it jumped, a dot on
- * every fix and a short line ahead of a node that is moving.
+ * The tracker's trails on the mesh map, drawn the way aprs.to draws a station:
+ * - a solid line where the node travelled (weight 4, 70% opacity, no fade with age);
+ * - a dashed `6,8` line where it jumped;
+ * - a dot on every earlier fix, from zoom 11;
+ * - a dashed `2,8` dead-reckoning line ahead of a moving node, redrawn every second as it grows;
+ * - three rings rippling out for a second when a fix is heard.
  *
- * Each trail draws in its node's own colour, as the node's chip does, so a trail is recognisable without a label.
+ * Trails show from zoom 9 (10 past an 18-hour tail), in MapLibre's zoom, which is one lower for the same scale.
  * Declared before the node layers so the chips stay on top and every tap still reaches them.
  *
- * @param nodeColors Node number to the node's background colour, as packed ARGB.
+ * @param trailColors Node number to the trail's colour, as packed ARGB.
  */
 @Composable
-internal fun TrackerLayers(trails: List<NodeTrail>, nodeColors: Map<Int, Int>, settings: TrackerSettings) {
-    val lines = rememberFeatureSource(trails, nodeColors) { segmentFeatures(trails, nodeColors, jump = false) }
+internal fun TrackerLayers(trails: List<NodeTrail>, trailColors: Map<Int, Int>, settings: TrackerSettings) {
+    val trailsMinZoom = TrackerZoom.trails(settings.tailMinutes) - TrackerZoom.MAPLIBRE_ZOOM_OFFSET
+    val dotsMinZoom = TrackerZoom.DOTS - TrackerZoom.MAPLIBRE_ZOOM_OFFSET
+
+    val lines = rememberFeatureSource(trails, trailColors) { segmentFeatures(trails, trailColors, jump = false) }
     LineLayer(
         id = "tracker-lines",
         source = lines,
+        minZoom = trailsMinZoom,
         cap = const(LineCap.Round),
         join = const(LineJoin.Round),
         color = feature[COLOR_KEY].convertToColor(const(Color.Gray)),
@@ -69,52 +89,104 @@ internal fun TrackerLayers(trails: List<NodeTrail>, nodeColors: Map<Int, Int>, s
     )
 
     if (settings.showJumps) {
-        val jumps = rememberFeatureSource(trails, nodeColors) { segmentFeatures(trails, nodeColors, jump = true) }
+        val jumps = rememberFeatureSource(trails, trailColors) { segmentFeatures(trails, trailColors, jump = true) }
         LineLayer(
             id = "tracker-jumps",
             source = jumps,
+            minZoom = trailsMinZoom,
             cap = const(LineCap.Butt),
             color = feature[COLOR_KEY].convertToColor(const(Color.Gray)),
             width = const(JUMP_WIDTH_DP.dp),
             opacity = const(JUMP_OPACITY),
-            // In line widths: two on, two off.
-            dasharray = const(listOf<Number>(DASH, GAP)),
+            // In line widths: aprs.to's 6 px on, 8 px off at weight 3.
+            dasharray = const(listOf<Number>(JUMP_DASH, JUMP_GAP)),
         )
     }
 
-    if (settings.showDirection) {
-        val directions = rememberFeatureSource(trails, nodeColors) { directionFeatures(trails, nodeColors) }
+    if (settings.showDirection && trails.any { it.motion != null }) {
+        val now by rememberSecondTicker()
+        val reckoning =
+            rememberFeatureSource(trails, trailColors, now) { deadReckoningFeatures(trails, trailColors, now) }
         LineLayer(
-            id = "tracker-direction",
-            source = directions,
-            cap = const(LineCap.Round),
+            id = "tracker-dead-reckoning",
+            source = reckoning,
+            minZoom = trailsMinZoom,
+            cap = const(LineCap.Butt),
             color = feature[COLOR_KEY].convertToColor(const(Color.Gray)),
-            width = const(DIRECTION_WIDTH_DP.dp),
+            width = const(LINE_WIDTH_DP.dp),
+            opacity = const(LINE_OPACITY),
+            // In line widths: aprs.to's 2 px on, 8 px off at weight 4.
+            dasharray = const(listOf<Number>(DR_DASH, DR_GAP)),
         )
     }
 
     if (settings.showDots) {
-        val dots = rememberFeatureSource(trails, nodeColors) { dotFeatures(trails, nodeColors) }
+        val dots = rememberFeatureSource(trails, trailColors) { dotFeatures(trails, trailColors) }
         CircleLayer(
             id = "tracker-dots",
             source = dots,
+            minZoom = dotsMinZoom,
             color = feature[COLOR_KEY].convertToColor(const(Color.Gray)),
             radius = const(DOT_RADIUS_DP.dp),
             strokeColor = const(Color.White),
             strokeWidth = const(DOT_STROKE_DP.dp),
-            opacity = feature[ALPHA_KEY].asNumber(),
-            strokeOpacity = feature[ALPHA_KEY].asNumber(),
         )
     }
+
+    TrackerRippleLayer(trails = trails, trailColors = trailColors, minZoom = trailsMinZoom)
 }
+
+/** aprs.to's "packet heard" ripple over each trail whose newest fix has just arrived. */
+@Composable
+private fun TrackerRippleLayer(trails: List<NodeTrail>, trailColors: Map<Int, Int>, minZoom: Float) {
+    // Each new fix restarts the ripple for its node; a trail rebuilt by a trim keeps its time and does not.
+    val fresh = remember(trails) { trails.filter { TrackerRipple.shouldRipple(it.lastReceivedSeconds, nowSeconds) } }
+    var startedAt by remember { mutableLongStateOf(0L) }
+    var elapsed by remember { mutableLongStateOf(TrackerRipple.TOTAL_MS) }
+    LaunchedEffect(fresh) {
+        if (fresh.isEmpty()) return@LaunchedEffect
+        startedAt = nowMillis
+        while (true) {
+            elapsed = nowMillis - startedAt
+            if (elapsed >= TrackerRipple.TOTAL_MS) break
+            delay(RIPPLE_FRAME_MS)
+        }
+    }
+    if (fresh.isEmpty() || elapsed >= TrackerRipple.TOTAL_MS) return
+    val rings = rememberFeatureSource(fresh, trailColors, elapsed) { rippleFeatures(fresh, trailColors, elapsed) }
+    CircleLayer(
+        id = "tracker-ripple",
+        source = rings,
+        minZoom = minZoom,
+        color = const(Color.Transparent),
+        radius = feature[RADIUS_KEY].asNumber().dp,
+        strokeColor = feature[COLOR_KEY].convertToColor(const(Color.Gray)),
+        strokeWidth = const(RIPPLE_STROKE_DP.dp),
+        strokeOpacity = feature[ALPHA_KEY].asNumber(),
+    )
+}
+
+/** The current epoch second, ticking once a second while composed, for the growing dead-reckoning line. */
+@Composable
+private fun rememberSecondTicker() = remember {
+    mutableStateOf(nowSeconds)
+}
+    .also { state ->
+        LaunchedEffect(Unit) {
+            while (true) {
+                state.value = nowSeconds
+                delay(SECOND_MS - nowMillis % SECOND_MS)
+            }
+        }
+    }
 
 internal fun segmentFeatures(
     trails: List<NodeTrail>,
-    nodeColors: Map<Int, Int>,
+    trailColors: Map<Int, Int>,
     jump: Boolean,
 ): FeatureCollection<LineString, JsonObject?> = FeatureCollection(
     trails.flatMap { trail ->
-        val color = trail.colorHex(nodeColors)
+        val color = trail.colorHex(trailColors)
         trail.segments
             .filter { it.jump == jump && it.points.size > 1 }
             .map { segment ->
@@ -126,60 +198,81 @@ internal fun segmentFeatures(
     },
 )
 
-internal fun directionFeatures(
+internal fun deadReckoningFeatures(
     trails: List<NodeTrail>,
-    nodeColors: Map<Int, Int>,
+    trailColors: Map<Int, Int>,
+    nowSeconds: Long,
 ): FeatureCollection<LineString, JsonObject?> = FeatureCollection(
     trails.mapNotNull { trail ->
-        val direction = trail.direction ?: return@mapNotNull null
+        val motion = trail.motion ?: return@mapNotNull null
+        val (lat, lon) = deadReckoningEnd(motion, nowSeconds) ?: return@mapNotNull null
         Feature<LineString, JsonObject?>(
-            geometry =
-            LineString(
-                listOf(
-                    direction.from.toGeo(),
-                    Position(longitude = direction.toLongitude, latitude = direction.toLatitude),
-                ),
-            ),
-            properties = buildJsonObject { put(COLOR_KEY, trail.colorHex(nodeColors)) },
+            geometry = LineString(listOf(motion.from.toGeo(), Position(longitude = lon, latitude = lat))),
+            properties = buildJsonObject { put(COLOR_KEY, trail.colorHex(trailColors)) },
         )
     },
 )
 
 /**
- * Every fix but the newest, fading with age along its own trail. The newest is where the node's chip already sits, and
- * a dot under it would only show as a ring around the chip.
+ * Every fix but the newest, in the trail's colour at full strength: aprs.to does not fade a trail with age. The newest
+ * is where the node's chip already sits, and a dot under it would only show as a ring around the chip.
  */
-internal fun dotFeatures(trails: List<NodeTrail>, nodeColors: Map<Int, Int>): FeatureCollection<Point, JsonObject?> =
+internal fun dotFeatures(trails: List<NodeTrail>, trailColors: Map<Int, Int>): FeatureCollection<Point, JsonObject?> =
     FeatureCollection(
         trails.flatMap { trail ->
-            val color = trail.colorHex(nodeColors)
-            val recency = trackRecency(trail.points.map { it.timeSeconds })
-            trail.points.dropLast(1).mapIndexed { index, point ->
+            val color = trail.colorHex(trailColors)
+            trail.points.dropLast(1).map { point ->
                 Feature<Point, JsonObject?>(
                     geometry = Point(point.toGeo()),
-                    properties =
-                    buildJsonObject {
-                        put(COLOR_KEY, color)
-                        put(ALPHA_KEY, trackFadeAlpha(recency[index]))
-                    },
+                    properties = buildJsonObject { put(COLOR_KEY, color) },
                 )
             }
         },
     )
 
-private fun NodeTrail.colorHex(nodeColors: Map<Int, Int>): String = (nodeColors[nodeNum] ?: FALLBACK_COLOR).toCssHex()
+internal fun rippleFeatures(
+    trails: List<NodeTrail>,
+    trailColors: Map<Int, Int>,
+    elapsedMs: Long,
+): FeatureCollection<Point, JsonObject?> = FeatureCollection(
+    trails.flatMap { trail ->
+        val color = trail.colorHex(trailColors)
+        val at = trail.points.last().toGeo()
+        (0 until TrackerRipple.RING_COUNT).mapNotNull { ring ->
+            val alpha = TrackerRipple.ringAlpha(ring, elapsedMs)
+            if (alpha <= 0f) return@mapNotNull null
+            Feature<Point, JsonObject?>(
+                geometry = Point(at),
+                properties =
+                buildJsonObject {
+                    put(COLOR_KEY, color)
+                    put(ALPHA_KEY, alpha)
+                    put(RADIUS_KEY, RIPPLE_FIRST_RADIUS_DP + ring * RIPPLE_RADIUS_STEP_DP)
+                },
+            )
+        }
+    },
+)
+
+private fun NodeTrail.colorHex(trailColors: Map<Int, Int>): String = (trailColors[nodeNum] ?: FALLBACK_COLOR).toCssHex()
 
 private fun TrailPoint.toGeo() = Position(longitude = longitude, latitude = latitude)
 
-private const val LINE_WIDTH_DP = 3
-private const val LINE_OPACITY = 0.85f
-private const val JUMP_WIDTH_DP = 2
+private const val LINE_WIDTH_DP = 4
+private const val LINE_OPACITY = 0.7f
+private const val JUMP_WIDTH_DP = 3
 private const val JUMP_OPACITY = 0.6f
-private const val DASH = 2
-private const val GAP = 2
-private const val DIRECTION_WIDTH_DP = 2
-private const val DOT_RADIUS_DP = 3
+private const val JUMP_DASH = 2
+private const val JUMP_GAP = 2.67
+private const val DR_DASH = 0.5
+private const val DR_GAP = 2
+private const val DOT_RADIUS_DP = 5
 private const val DOT_STROKE_DP = 1
+private const val RIPPLE_FIRST_RADIUS_DP = 10
+private const val RIPPLE_RADIUS_STEP_DP = 10
+private const val RIPPLE_STROKE_DP = 3
+private const val RIPPLE_FRAME_MS = 50L
+private const val SECOND_MS = 1_000L
 
 /** Slate, for a trail whose node is not in the database any more. */
 private const val FALLBACK_COLOR = 0xFF607D8B.toInt()

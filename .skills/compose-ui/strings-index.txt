@@ -133,6 +133,25 @@ archived_channel
 archived_channel_read_only
 are_you_sure
 are_you_sure_change_default
+### ATAK ###
+atak_hud_center
+atak_hud_range_bearing
+atak_hud_self
+atak_mode_atak_missing
+atak_mode_connection
+atak_mode_intro
+atak_mode_open_atak
+atak_mode_role
+atak_mode_role_summary
+atak_mode_saved
+atak_mode_setup
+atak_mode_setup_summary
+atak_mode_status_off
+atak_mode_status_running
+atak_mode_summary
+atak_mode_tactical
+atak_mode_tactical_summary
+atak_mode_title
 audio
 audio_config
 available_pins
@@ -2266,6 +2285,9 @@ traceroute_unknown_hop
 track_and_share_locations
 track_point
 ### TRACKER ###
+tracker_color_aprs
+tracker_color_mode
+tracker_color_node
 tracker_enabled
 tracker_enabled_summary
 tracker_show_direction

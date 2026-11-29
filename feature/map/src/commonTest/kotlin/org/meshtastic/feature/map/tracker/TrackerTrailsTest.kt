@@ -90,7 +90,7 @@ class TrackerTrailsTest {
 
         assertEquals(1, trail.points.size)
         assertTrue(trail.segments.isEmpty())
-        assertNull(trail.direction)
+        assertNull(trail.motion)
     }
 
     @Test
@@ -128,17 +128,36 @@ class TrackerTrailsTest {
         val trail =
             assertNotNull(buildNodeTrail(1, walk(minutes = 10, startSecondsAgo = 600L), now, tailSeconds = hour))
 
-        val direction = assertNotNull(trail.direction)
+        val motion = assertNotNull(trail.motion)
         // Walking north.
-        assertTrue(direction.headingDeg < 1.0 || direction.headingDeg > 359.0, "heading ${direction.headingDeg}")
-        val length =
-            latLongToMeter(
-                direction.from.latitude,
-                direction.from.longitude,
-                direction.toLatitude,
-                direction.toLongitude,
-            )
-        assertTrue(length in TrackerRules.DIRECTION_MIN_METERS..TrackerRules.DIRECTION_MAX_METERS, "length $length")
+        assertTrue(motion.headingDeg < 1.0 || motion.headingDeg > 359.0, "heading ${motion.headingDeg}")
+    }
+
+    @Test
+    fun `the dead reckoning line grows with the time since the fix`() {
+        val trail =
+            assertNotNull(buildNodeTrail(1, walk(minutes = 10, startSecondsAgo = 600L), now, tailSeconds = hour))
+        val motion = assertNotNull(trail.motion)
+        val fixTime = motion.from.timeSeconds
+
+        fun lengthAt(t: Long): Double {
+            val (lat, lon) = assertNotNull(deadReckoningEnd(motion, t))
+            return latLongToMeter(motion.from.latitude, motion.from.longitude, lat, lon)
+        }
+
+        assertEquals(motion.speedMetersPerSecond * 10, lengthAt(fixTime + 10), 0.5)
+        assertEquals(motion.speedMetersPerSecond * 60, lengthAt(fixTime + 60), 0.5)
+        assertTrue(lengthAt(fixTime + 120) > lengthAt(fixTime + 60))
+    }
+
+    @Test
+    fun `the dead reckoning line stops 900 seconds after the fix`() {
+        val trail =
+            assertNotNull(buildNodeTrail(1, walk(minutes = 10, startSecondsAgo = 600L), now, tailSeconds = hour))
+        val motion = assertNotNull(trail.motion)
+
+        assertNotNull(deadReckoningEnd(motion, motion.from.timeSeconds + TrackerRules.DEAD_RECKONING_MAX_SECONDS))
+        assertNull(deadReckoningEnd(motion, motion.from.timeSeconds + TrackerRules.DEAD_RECKONING_MAX_SECONDS + 1))
     }
 
     @Test
@@ -148,7 +167,7 @@ class TrackerTrailsTest {
                 buildNodeTrail(1, walk(minutes = 10, startSecondsAgo = 2 * hour), now, tailSeconds = 3 * hour),
             )
 
-        assertNull(trail.direction)
+        assertNull(trail.motion)
     }
 
     @Test
@@ -157,7 +176,7 @@ class TrackerTrailsTest {
 
         val trail = assertNotNull(buildNodeTrail(1, fixes, now, tailSeconds = hour))
 
-        assertNull(trail.direction)
+        assertNull(trail.motion)
         assertEquals(0.0, trail.speedMetersPerSecond)
     }
 
@@ -168,8 +187,44 @@ class TrackerTrailsTest {
 
         val trail = assertNotNull(buildNodeTrail(1, fixes, now, tailSeconds = hour))
 
-        assertEquals(90.0, assertNotNull(trail.direction).headingDeg)
+        assertEquals(90.0, assertNotNull(trail.motion).headingDeg)
         assertEquals(10.0, assertNotNull(trail.speedMetersPerSecond), 1e-9)
+    }
+
+    @Test
+    fun `the trail remembers when its newest fix reached us`() {
+        val fixes = walk(minutes = 3).mapIndexed { i, fix -> fix.copy(receivedSeconds = now - 100 + i) }
+
+        val trail = assertNotNull(buildNodeTrail(1, fixes, now, tailSeconds = hour))
+
+        assertEquals(now - 98, trail.lastReceivedSeconds)
+    }
+
+    @Test
+    fun `the next trim is the moment the oldest fix leaves the tail`() {
+        val times = listOf(now - 50 * 60L, now - 10 * 60L, now - 2 * hour)
+
+        assertEquals(now - 50 * 60L + hour + 1, nextTrimSeconds(times, now, tailSeconds = hour))
+        assertNull(nextTrimSeconds(listOf(now - 2 * hour), now, tailSeconds = hour))
+    }
+
+    @Test
+    fun `a node keeps its aprs colour and the palette is aprs dot to's four`() {
+        assertEquals(4, TrackerPalette.COLORS.size)
+        assertEquals(TrackerPalette.colorFor("!a1b2c3d4"), TrackerPalette.colorFor("!a1b2c3d4"))
+        // "AB": 65 + 66 = 131, 131 mod 4 = 3, the fourth colour (red).
+        assertEquals(0xFFCC0000.toInt(), TrackerPalette.colorFor("AB"))
+    }
+
+    @Test
+    fun `the ripple rings start staggered and are gone within a second`() {
+        assertEquals(0f, TrackerRipple.ringAlpha(1, 100))
+        assertTrue(TrackerRipple.ringAlpha(0, 100) > 0f)
+        assertTrue(TrackerRipple.ringAlpha(2, 350) > 0f)
+        assertEquals(0f, TrackerRipple.ringAlpha(0, 800))
+        assertEquals(0f, TrackerRipple.ringAlpha(2, 1_000))
+        assertTrue(TrackerRipple.shouldRipple(lastReceivedSeconds = now - 3, nowSeconds = now))
+        assertFalse(TrackerRipple.shouldRipple(lastReceivedSeconds = now - 30, nowSeconds = now))
     }
 
     @Test

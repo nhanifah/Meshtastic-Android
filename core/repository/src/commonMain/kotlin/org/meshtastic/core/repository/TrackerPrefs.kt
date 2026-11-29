@@ -21,9 +21,9 @@ import kotlinx.coroutines.flow.StateFlow
 /**
  * The map's live tracker: a trail behind every node that moves, drawn on the main map.
  *
- * Modelled on how APRS trackers draw stations: a tail of a chosen length, a dot on every fix, a dashed leg where a node
- * jumped instead of travelling, and a short line ahead of a node that is moving. Off by default, because a trail per
- * node costs a query over the position log and draws over the chips.
+ * Modelled on how aprs.to draws stations: a tail of a chosen length, a dot on every fix, a dashed leg where a node
+ * jumped instead of travelling, a dead-reckoning line ahead of a node that is moving, and a ripple when a fix is heard.
+ * Off by default, because a trail per node costs a query over the position log and draws over the chips.
  */
 interface TrackerPrefs {
     val settings: StateFlow<TrackerSettings>
@@ -38,17 +38,19 @@ data class TrackerSettings(
     val tailMinutes: Int = DEFAULT_TAIL_MINUTES,
     /** A dot on every fix the trail passes through. */
     val showDots: Boolean = true,
-    /** A short line ahead of a moving node, pointing where it is heading. */
+    /** A dashed dead-reckoning line ahead of a moving node, growing from its last fix as time passes. */
     val showDirection: Boolean = true,
     /** Dashed legs where a node jumped (a long silence or an impossible speed) rather than travelled. */
     val showJumps: Boolean = true,
+    /** Which colour each trail is drawn in. */
+    val colorMode: TrackerColorMode = TrackerColorMode.APRS,
 ) {
     val tailSeconds: Long
         get() = tailMinutes * SECONDS_PER_MINUTE
 
     companion object {
-        /** The tail lengths an APRS tracker offers: 5, 15 and 30 minutes, then 1 to 18 hours. */
-        val TAIL_MINUTES_OPTIONS: List<Int> = listOf(5, 15, 30, 60, 120, 180, 360, 540, 720, 1080)
+        /** The tail lengths aprs.to offers: 5, 15 and 30 minutes, 1 to 18 hours, then 24, 48 and 72 hours. */
+        val TAIL_MINUTES_OPTIONS: List<Int> = listOf(5, 15, 30, 60, 120, 180, 360, 540, 720, 1080, 1440, 2880, 4320)
 
         const val DEFAULT_TAIL_MINUTES = 60
 
@@ -58,4 +60,13 @@ data class TrackerSettings(
         fun coerceTailMinutes(minutes: Int): Int =
             if (minutes in TAIL_MINUTES_OPTIONS) minutes else DEFAULT_TAIL_MINUTES
     }
+}
+
+/** How a trail is coloured. */
+enum class TrackerColorMode {
+    /** aprs.to's four colours (blue, purple, green, red), picked from the node's id so a node keeps its colour. */
+    APRS,
+
+    /** The node's own chip colour. */
+    NODE,
 }

@@ -132,6 +132,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
+import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 import org.meshtastic.app.map.component.CustomTileProviderManagerSheet
 import org.meshtastic.app.map.component.MapTypeDropdown
@@ -164,6 +165,7 @@ import org.meshtastic.core.model.util.metersIn
 import org.meshtastic.core.model.util.toCodePointString
 import org.meshtastic.core.model.util.toString
 import org.meshtastic.core.model.util.waypointIconOrDefault
+import org.meshtastic.core.repository.AtakModePrefs
 import org.meshtastic.core.resources.Res
 import org.meshtastic.core.resources.alt
 import org.meshtastic.core.resources.cancel
@@ -202,6 +204,9 @@ import org.meshtastic.feature.map.MapBounds
 import org.meshtastic.feature.map.MapNodePolicy
 import org.meshtastic.feature.map.TRACK_FADE_LEVELS
 import org.meshtastic.feature.map.TRACK_STOP_RADIUS_METERS
+import org.meshtastic.feature.map.atak.HudPoint
+import org.meshtastic.feature.map.atak.TacticalHud
+import org.meshtastic.feature.map.atak.hudPoint
 import org.meshtastic.feature.map.component.ClusterMemberEntry
 import org.meshtastic.feature.map.component.ClusterMembersDialog
 import org.meshtastic.feature.map.component.CustomMapLayersSheet
@@ -238,6 +243,7 @@ import org.meshtastic.feature.map.trackFadeLevel
 import org.meshtastic.feature.map.trackFadeLevelAlpha
 import org.meshtastic.feature.map.trackRecency
 import org.meshtastic.feature.map.tracker.TrackerViewModel
+import org.meshtastic.feature.map.tracker.trailColors
 import org.meshtastic.feature.map.tracker.visibleTrails
 import org.meshtastic.proto.BoundingBox
 import org.meshtastic.proto.Position
@@ -516,7 +522,8 @@ fun MapView(
     val trackerViewModel: TrackerViewModel = koinViewModel()
     val tracker by trackerViewModel.state.collectAsStateWithLifecycle()
     val trackerTrails = if (mode is GoogleMapMode.Main) tracker.visibleTrails(filteredNodes) else emptyList()
-    val trackerColors = remember(filteredNodes) { filteredNodes.associate { it.num to it.colors.second } }
+    val trackerColors =
+        remember(filteredNodes, tracker.settings.colorMode) { trailColors(filteredNodes, tracker.settings.colorMode) }
 
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
@@ -560,7 +567,11 @@ fun MapView(
             AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM -> isSystemInDarkTheme()
             else -> isSystemInDarkTheme()
         }
-    val mapColorScheme = if (dark) ComposeMapColorScheme.DARK else ComposeMapColorScheme.LIGHT
+    val atakModePrefs: AtakModePrefs = koinInject()
+    val tacticalMap by atakModePrefs.tacticalMap.collectAsStateWithLifecycle()
+
+    // ATAK's map is dark whatever the app theme, so the tactical view is too.
+    val mapColorScheme = if (dark || tacticalMap) ComposeMapColorScheme.DARK else ComposeMapColorScheme.LIGHT
 
     // --- Mode-specific data ---
     // Node track: apply time filter, and drop reports with no fix so toLatLng never draws them at 0,0
@@ -859,8 +870,15 @@ fun MapView(
 
             when (mode) {
                 is GoogleMapMode.Main -> {
-                    if (trackerTrails.isNotEmpty()) {
-                        TrackerOverlay(trails = trackerTrails, nodeColors = trackerColors, settings = tracker.settings)
+                    // Always composed while the tracker is on, even with no trail yet, so the map objects it owns are
+                    // added once and kept, not torn down and re-added as trails come and go.
+                    if (tracker.settings.enabled) {
+                        TrackerOverlay(
+                            trails = trackerTrails,
+                            trailColors = trackerColors,
+                            settings = tracker.settings,
+                            cameraPositionState = cameraPositionState,
+                        )
                     }
                     MainMapContent(
                         nodeClusterItems = nodeClusterItems,
@@ -903,6 +921,11 @@ fun MapView(
                         displayNodes = tracerouteDisplayNodes,
                     )
             }
+        }
+
+        if (tacticalMap && isMainMode) {
+            // Its own scope, so only the readout follows the camera, not the whole map.
+            GoogleTacticalHud(cameraPositionState = cameraPositionState, self = ourNodeInfo.hudPoint())
         }
 
         OfflineStatusBanner(
@@ -2073,3 +2096,10 @@ private fun boundingBoxFromCorners(a: LatLng, b: LatLng): BoundingBox = Bounding
 
 /** A shared [MapBounds] as the box the Google map wants. */
 private fun MapBounds.toLatLngBounds(): LatLngBounds = LatLngBounds(LatLng(south, west), LatLng(north, east))
+
+/** ATAK mode's tactical readouts, recomposed with the camera on their own. */
+@Composable
+private fun GoogleTacticalHud(cameraPositionState: CameraPositionState, self: HudPoint?) {
+    val target = cameraPositionState.position.target
+    TacticalHud(center = HudPoint(target.latitude, target.longitude), self = self)
+}
