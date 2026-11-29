@@ -38,7 +38,7 @@ kotlin {
         // javax.imageio WebP reader for Mapterhorn Terrarium tiles. Never on the main classpath.
         jvmTest.dependencies {
             implementation(libs.kp1812)
-            implementation("com.twelvemonkeys.imageio:imageio-webp:3.12.0")
+            implementation(libs.twelvemonkeys.imageio.webp)
         }
     }
 }

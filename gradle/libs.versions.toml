@@ -100,6 +100,7 @@ google-services-gradle = "4.5.0"
 markdown = "0.7.18"
 markdownRenderer = "0.46.0"
 okio = "3.18.2"
+twelvemonkeys-imageio = "3.12.0"
 bouncycastle = "1.86"
 uri-kmp = "0.0.21"
 spotless = "8.11.0"
@@ -325,6 +326,7 @@ meshtastic-mqtt-client-transport-ws = { module = "org.meshtastic:mqtt-client-tra
 
 jserialcomm = { module = "com.fazecast:jSerialComm", version.ref = "jserialcomm" }
 okio = { module = "com.squareup.okio:okio", version.ref = "okio" }
+twelvemonkeys-imageio-webp = { module = "com.twelvemonkeys.imageio:imageio-webp", version.ref = "twelvemonkeys-imageio" }
 okio-fakefilesystem = { module = "com.squareup.okio:okio-fakefilesystem", version.ref = "okio" }
 uri-kmp = { module = "com.eygraber:uri-kmp", version.ref = "uri-kmp" }
 kermit = { module = "co.touchlab:kermit", version = "2.2.0" }
