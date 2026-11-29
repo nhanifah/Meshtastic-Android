@@ -34,5 +34,11 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.okio.fakefilesystem)
         }
+        // Real-data evaluation only (src/jvmTest/.../eval): the app's ITU-R P.1812 model as a baseline, and a
+        // javax.imageio WebP reader for Mapterhorn Terrarium tiles. Never on the main classpath.
+        jvmTest.dependencies {
+            implementation(libs.kp1812)
+            implementation("com.twelvemonkeys.imageio:imageio-webp:3.12.0")
+        }
     }
 }
