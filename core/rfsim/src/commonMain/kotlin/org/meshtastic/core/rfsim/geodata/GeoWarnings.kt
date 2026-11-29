@@ -32,6 +32,9 @@ object GeoWarnings {
     const val OSM_GEOMETRY_INCOMPLETE = "OSM_GEOMETRY_INCOMPLETE"
     const val VEGETATION_HOLES_DROPPED = "VEGETATION_HOLES_DROPPED"
 
+    /** The DEM is a surface model: ground under buildings/canopy was estimated ([BareEarthTerrain]); not degrading. */
+    const val TERRAIN_DSM_GROUND_ESTIMATED = "TERRAIN_DSM_GROUND_ESTIMATED"
+
     /** Codes that mean a dataset was missing, failed or replaced: the scene is flagged degraded. */
     val DEGRADING: Set<String> =
         setOf(

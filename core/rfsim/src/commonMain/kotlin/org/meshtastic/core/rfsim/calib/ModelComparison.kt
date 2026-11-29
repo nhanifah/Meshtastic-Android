@@ -117,8 +117,13 @@ object ModelComparison {
         byId: Map<String, CalibrationSample>,
         pdrScope: SampleScope,
     ): Triple<RssiMetrics, PdrMetrics?, IntervalMetrics> {
-        val rssiIds = RssiCalibrator.rssiSamples(held.map { byId.getValue(it.sampleId) }).map { it.id }.toSet()
-        val r = held.filter { it.sampleId in rssiIds && it.prediction.rssiDbm != null }
+        // Every held-out DIRECT_LINK sample with a measured RSSI is scored, whatever its weight: weights steer training
+        // (a QC-flagged sample is not fitted) but never decide which predictions are graded, so the metrics and the
+        // block-bootstrap verdict see the same pairs.
+        val r = held.filter { h ->
+            val s = byId.getValue(h.sampleId)
+            s.scope == SampleScope.DIRECT_LINK && s.measuredRssiDbm?.isFinite() == true && h.prediction.rssiDbm != null
+        }
         val obs = DoubleArray(r.size) { byId.getValue(r[it].sampleId).measured }
         val rssi = Metrics.rssi(DoubleArray(r.size) { r[it].prediction.rssiDbm ?: Double.NaN }, obs)
         val interval =

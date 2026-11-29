@@ -1,5 +1,9 @@
 # Real-data evaluation — Citylofts Yagi → motorcycle receiver, Jakarta (2026-11-30)
 
+> **Update (engine 1.1.0, same day):** the physics fixes below (steep-path diffraction, outdoor receiver, bare earth
+> under the DSM, the reflection-candidate bug, the physical-bound QC rule) change the numbers but not the verdicts of
+> the pre-registered analysis. See "Re-run after the physics debugging"; the rest of the page is the 1.0.0 *before*.
+
 Test: `core/rfsim/src/jvmTest/kotlin/org/meshtastic/core/rfsim/eval/RealDataEvaluationTest.kt`. This page reports the
 run of 2026-11-30 (engine of `feat/rf-sim` at the time of the commit that adds this file). Every number below comes
 from that run's `results.md`. Receiver positions are never written here; the request box and bearings are aggregates.
@@ -13,6 +17,75 @@ TX (489 RSSI samples), the calibrated hybrid reaches MAE 7.1–8.7 dB and is IMP
 physics under both spatial-block schemes, INCONCLUSIVE under the session holdout, and INCONCLUSIVE against the much
 simpler terrain-only (FAST) model in every scheme. Because the subset was chosen after looking at the data, it is a
 sensitivity analysis, not a confirmed improvement.
+
+## Re-run after the physics debugging (engine `rfsim-engine/1.1.0`)
+
+Same sessions, same geodata cache, same pre-registered analysis (all samples; spatial blocks 250/500 m; session
+holdout; hybrid vs `balanced` verdict). Term-by-term dumps: `NearTxDiagnosticsTest` (`RFSIM_DIAG=1`, writes
+`near_tx_diagnostics.md`; distances/bearings/heights only). Everything below "Data" is the engine-1.0.0 run, kept as
+the *before*.
+
+### Root causes and fixes
+
+| Issue | Root cause (evidence) | Fix |
+| --- | --- | --- |
+| (A) near-TX BALANCED 60–120 dB below measured | Three causes, none a units or sign bug. (1) **Receiver "indoors"**: 241 of the 742 near-TX fixes lie inside OSM footprints, so P.2109 entry loss (19–31 dB; its 0.212·θ term is +19 dB at 88°) was added although the receiver rode a motorcycle. (2) **Steep-path Bullington**: v used the vertical-height form of P.526 eq. 26, a small-angle formula; at −28°…−89° it over-states v (×1/cos^1.5θ mid-path, ×4 for a wall right before the receiver: v 37 → 8.7 on a 186 m link, 54 → 42 dB). (3) **Right but surprising**: the TX (96 m AGL = 109 m) stands 11 m from OSM `way/155097883` and 114 m from `way/122152183`, two towers with **explicit** heights of 116.5 m (roofs 132–134 m); links toward ~150° (first tower) and ~10° (second) cross or diffract over them (45–55 dB). The antenna is below its neighbours' roofs as entered; most likely it is on the facade of one of those towers and the KML position fell 11 m off into the 30 m podium (`way/120827484`). The Yagi main-lobe model gives −14 dBi (11 − 25 dB floor) at −45…−89° — the same in FSPL, so not a BALANCED excess. No blow-up of delta-Bullington (spherical term 0 on all dumped links), no TX self-crossing (antenna above its podium roof, host excluded), penetration ≤ 72 dB (2 buildings, ≤ 49 m indoors). | `TerminalPlacement.OUTDOOR` (`ReceiverTemplate.placement`, set from the user's "motorcycle" metadata): a fix inside a footprint is a position error — footprint excluded, no entry loss, warning. `FresnelParameter.exact`: v = ±√(4Δ/λ) from the exact excess path, = eq. 26 at low elevation (tests). Near-TX BALANCED excess over FSPL: median 46.4 → 33.4 dB, max 78 → 55 dB. |
+| (B) DSM double counting | Mapterhorn serves GLO-30, a radar DSM, and buildings were stacked on it. | `TerrainSurfaceKind` in `DatasetInfo`; `BareEarthTerrain` (docs/geodata.md) applied by `SceneAssembler` for DSM + buildings. Jakarta: 125 280 cells of 19.1 m; 56 128 ground, 68 543 filled, 609 without ground within 480 m (DSM kept), 23 832 clamped (fit above DSM: the DSM barely shows buildings there); lowering mean 1.34 m, P90 3.73 m, max 30.0 m; mean σ 0.81 m. At the 2 325 fixes: 1 345 on filled cells, lowering where > 0 median 1.21 m, P90 3.11 m. GLO-30 at 30 m mostly smooths Jakarta's dense low-rise blocks, so the double counting was a few metres, not tens. |
+| (C) no reflection beyond 500 m | **Bug.** The facade cap (200) was applied to the ellipse list sorted by focal sum, filled by walls of buildings that straddle the direct ray, where no specular point exists. On 41 far links: median 56 546 walls in the ellipse, 12 with a specular point, **0** of those inside the old cap. Not the DSM, not the frame (RayPoint heights and terrain are both orthometric), not self-blocking (5 cm nudge). | Pre-filter (both terminals outside, image point on the wall) before the cap (`firstOrderGeometries`, docs/multipath.md). Now 85 of the 1 401 far samples have a valid reflection (25 with RSSI). Where they exist they are not small: balanced − buildings RSSI median +24.4 dB (P10 +0.3, P90 +37.8, max +43.7) — the reflection beats a deeply diffracted direct path. On the 41-link re-trace: 2 links, reflection − direct −32.1 and +34.2 dB; pruning on/off identical (0 pruned). Physical conclusion: reflections are rare here (a 109 m TX over 12 m roofs reaches a street-level facade point only across open space), but not negligible when they exist. |
+| (D) data above free space | — | `PhysicalBoundCheck` (pre-registered, docs/engine.md): bound = 22 + 13 + 3 − FSPL(max(1 m, d − 2·20 m)) + 6 dB. **51 of 1 231** received packets IMPLAUSIBLE_ABOVE_FREE_SPACE, all < 200 m (51/665 there, 0 beyond); excess over the bound 0.55–3.59 dB (median 0.80). Weight 0 in the fit, still scored. The 1.0.0 ad-hoc bound (no tolerance, no GPS slack, horizontal d) still flags 178: the difference is the 6 dB tolerance and the 40 m position slack, i.e. most of those 178 are within what geometry error plus constructive interference can explain. |
+
+Also changed: held-out RSSI metrics now score every DIRECT_LINK sample with an RSSI whatever its weight (before, a
+weight-0 sample would have silently left the MAE table while staying in the verdict), so the primary analysis still
+scores all 1 231 packets.
+
+### Before → after, all samples (pre-specified primary analysis)
+
+Held-out RSSI MAE, dB (n = 1 231):
+
+| Predictor | 250 m before → after | 500 m before → after | session before → after |
+| --- | --- | --- | --- |
+| fspl | 32.97 → 33.03 | 32.97 → 33.03 | 32.97 → 33.03 |
+| terrain (FAST) | 32.80 → 32.47 | 32.80 → 32.47 | 32.80 → 32.47 |
+| buildings | 41.73 → 36.27 | 41.73 → 36.27 | 41.73 → 36.27 |
+| balanced | 41.26 → 35.82 | 41.26 → 35.82 | 41.26 → 35.82 |
+| calibrated-hybrid | 36.91 → 31.82 | 48.91 → 41.30 | 34.28 → 31.36 |
+
+Bias of `balanced` −39.0 → −32.0 dB; 0–0.2 km stratum (500 m CV) MAE 63.6 → 55.2, bias −61.5 → −51.5 dB.
+**Verdict hybrid vs balanced: 250 m −4.00 [−8.92, +10.42] INCONCLUSIVE; 500 m +5.48 [+1.18, +16.76] WORSE; session
+−4.46 [−8.96, +7.32] INCONCLUSIVE — unchanged outcomes; no improvement is claimed.** Full fit: offset +5.74 ± 5.22
+dB, diffractionScale 0.84 ± 0.15, shadow σ 25.2 dB (was 31.8).
+
+### Before → after, receivers ≥ 500 m (post-hoc sensitivity analysis, labelled as such)
+
+| Predictor | MAE 250 m | MAE 500 m | MAE session | bias 500 m |
+| --- | --- | --- | --- | --- |
+| terrain | 8.90 → 7.91 | 8.90 → 7.91 | 8.90 → 7.91 | +3.60 → +4.67 |
+| buildings | 13.39 → 11.14 | 13.39 → 11.14 | 13.39 → 11.14 | −10.71 → −8.19 |
+| balanced | 13.39 → 11.63 | 13.39 → 11.63 | 13.39 → 11.63 | −10.71 → −7.32 |
+| calibrated-hybrid | 7.07 → 7.64 | 7.61 → 8.04 | 8.71 → 9.06 | −0.37 → +0.19 |
+
+Hybrid vs balanced: IMPROVED (250 m, −3.99 [−5.42, −1.79]), IMPROVED (500 m, −3.59 [−5.17, −1.03]), INCONCLUSIVE
+(session, −2.57 [−4.53, +1.11]); vs terrain INCONCLUSIVE in all three. The uncalibrated physics got 1.8–2.3 dB better
+and less biased; the hybrid did not (+0.4–0.6 dB, within noise), so the gap it closes shrank. `balanced` is now
+*worse* than `buildings` (11.63 vs 11.14): the newly found reflections add +24 dB (median) where they exist and the
+data do not reward it on average — consistent with the reflection power (P.2040 concrete stand-in, smooth facade) being
+optimistic, not established. Fit: offset −16.3 ± 4.6 dB, diffractionScale 0.47 ± 0.11 (unchanged: the ×2
+over-prediction of diffraction far from the TX is not explained by the DSM, which contributed only metres). The
+per-fold reception sigmoid of `balanced`/hybrid is undefined (non-positive slope) in some folds here, so their PDR n is
+1 010–1 197 of 1 401: reception still does not rise with predicted SINR beyond 500 m.
+
+Azimuth ±20° (500 m CV, incl. the Nominatim azimuth): balanced MAE 35.5–36.7 (all) / 11.6–13.5 (≥ 500 m), hybrid
+35.8–41.3 / 7.8–8.5; the
+conclusions do not depend on the Nominatim azimuth.
+
+### Remaining limitations of the fixes
+
+* The OUTDOOR declaration removes the indoor interpretation but cannot tell on which side of a footprint the rider
+  was; the excluded footprint makes those links optimistic.
+* The near-TX geometry is wrong as entered (antenna below the neighbouring tower roofs); no model fix can repair that.
+  A surveyed antenna position/height (or the tower's facade) is needed.
+* The bare-earth fill is footprint-guided; unmapped buildings and street trees stay in the DSM.
+* Reflection power uses a smooth facade and a concrete stand-in for unknown materials.
 
 ## Data
 
@@ -250,3 +323,7 @@ up to 9 min; if it reports PENDING, run it again (progress is cached). `RFSIM_OF
 `RFSIM_AZ_SWEEP=0` skips the ±20° re-traces, `RFSIM_OUT` sets the output directory (default `~/.rfsim-tools/eval`:
 `results.md`, `pred_vs_measured[_ge500m].png`, `residual_vs_distance[_ge500m].png`). Without fixtures, or when a
 geodata fetch fails, the test reports PENDING / degraded and asserts no physics.
+
+`RFSIM_DIAG=1 ./gradlew :core:rfsim:jvmTest --tests '*NearTxDiagnosticsTest*'` re-traces the near-TX packets and
+writes `near_tx_diagnostics.md` (every term for ten links, the near-TX excess-loss distribution by dominant path, and
+the reflection-candidate audit on far links) to `$RFSIM_OUT`; it prints no positions.

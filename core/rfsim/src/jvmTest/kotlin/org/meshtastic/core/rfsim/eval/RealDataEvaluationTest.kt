@@ -24,13 +24,17 @@ import org.meshtastic.core.rfsim.calib.SampleScope
 import org.meshtastic.core.rfsim.calib.VerdictOutcome
 import org.meshtastic.core.rfsim.engine.CalibrationBridge
 import org.meshtastic.core.rfsim.engine.IngestObservations
+import org.meshtastic.core.rfsim.engine.LinkTracer
 import org.meshtastic.core.rfsim.engine.Observation
+import org.meshtastic.core.rfsim.engine.PhysicalBoundConfig
 import org.meshtastic.core.rfsim.engine.PointPredictor
 import org.meshtastic.core.rfsim.engine.SessionRole
 import org.meshtastic.core.rfsim.engine.YagiPrior
 import org.meshtastic.core.rfsim.geo.LatLon
 import org.meshtastic.core.rfsim.geo.Polygons
 import org.meshtastic.core.rfsim.geo.Wgs84
+import org.meshtastic.core.rfsim.geodata.BareEarthTerrain
+import org.meshtastic.core.rfsim.geodata.GroundProvenance
 import org.meshtastic.core.rfsim.geodata.OverpassQuery
 import org.meshtastic.core.rfsim.prop.P525
 import java.io.File
@@ -112,28 +116,47 @@ class RealDataEvaluationTest {
     }
 
     /**
-     * Why BALANCED == buildings beyond 500 m: re-trace a fixed subsample with the severe-terrain-shadow reflection
-     * pruning on (default) and off, and count valid first-order reflections.
+     * Why BALANCED == buildings beyond 500 m: re-trace a fixed subsample (every 12th received far sample) with the
+     * severe-terrain-shadow reflection pruning on (default) and off; count valid first-order reflections and report the
+     * distribution of (strongest reflection − dominant direct-family path) power and of the aggregate's gain.
      */
     private fun reflections(scene: EvalScene, tx: LatLon, azimuthDeg: Double, far: List<CalibrationSample>) {
         val cfg = EvalConfig.config(tx, azimuthDeg)
         val pick = far.filter { it.measuredRssiDbm != null }.sortedBy { it.id }.filterIndexed { i, _ -> i % 12 == 0 }
         val noPrune = cfg.budget.copy(pruneReflectionsInSevereTerrainShadow = false)
-        val on = PointPredictor(scene.assembled.scene, cfg)
-        val off = PointPredictor(scene.assembled.scene, cfg.copy(budget = noPrune))
         val t0 = System.nanoTime()
-        val a = pick.parallelStream().map { on.physics(it.position) }.toList()
-        val b = pick.parallelStream().map { off.physics(it.position) }.toList()
-        val gain = b.zip(a).mapNotNull { (x, y) -> if (x != null && y != null) x.pathGainDb - y.pathGainDb else null }
-        val median = gain.sorted().let { it.getOrElse(it.size / 2) { Double.NaN } }
+        for ((label, c) in listOf("pruning on" to cfg, "pruning off" to cfg.copy(budget = noPrune))) {
+            val tracer = LinkTracer(scene.assembled.scene, c)
+            val links = pick.parallelStream().map { tracer.trace(it.position) }.toList().filterNotNull()
+            val withRefl = links.filter { it.specular.isNotEmpty() }
+            val delta = withRefl.map { l ->
+                l.specular.maxOf { it.path.receivedPowerDbm } - l.direct.dominant.receivedPowerDbm
+            }
+            val gain = links.map { it.aggregate.totalPowerDbm - it.direct.dominant.receivedPowerDbm }
+            out.line(
+                "reflections (≥500 m, ${pick.size} received samples, $label): ${withRefl.size} with ≥ 1 valid " +
+                    "reflection (${links.count { it.reflectionsPruned }} pruned); strongest reflection − dominant " +
+                    "direct path, dB: ${quantiles(delta)}; aggregate − dominant direct, dB: ${quantiles(gain)}",
+            )
+        }
+        out.line("reflection re-trace ${(System.nanoTime() - t0) / NS_PER_MS} ms")
+        // All far samples (cached features): where a reflection exists, how much it moves the BALANCED prediction.
+        val bal = CalibrationBridge.rssiKey(CalibrationBridge.BALANCED)
+        val bld = CalibrationBridge.rssiKey(CalibrationBridge.BUILDINGS)
+        val refl = far.filter { (it.features[FeatureKeys.REFLECTION_AVAILABLE] ?: 0.0) > 0.0 }
+        val shift = refl.mapNotNull { s -> s.features[bal]?.let { b -> s.features[bld]?.let { b - it } } }
         out.line(
-            "reflections (≥500 m, ${pick.size} received samples): pruning on → " +
-                "${a.count { (it?.validReflections ?: 0) > 0 }} with a valid reflection " +
-                "(${a.count { it?.reflectionsPruned == true }} pruned); pruning off → " +
-                "${b.count { (it?.validReflections ?: 0) > 0 }} with a valid reflection, " +
-                "median gain change ${f(median)} dB, max ${f(gain.maxOrNull() ?: Double.NaN)} dB " +
-                "(${(System.nanoTime() - t0) / NS_PER_MS} ms)",
+            "reflections on all ${far.size} far samples: ${refl.size} with a valid reflection " +
+                "(${refl.count { it.measuredRssiDbm != null }} with RSSI); balanced − buildings RSSI there, dB: " +
+                quantiles(shift),
         )
+    }
+
+    private fun quantiles(v: List<Double>): String {
+        if (v.isEmpty()) return "n=0"
+        val q = v.sorted()
+        fun at(p: Double) = f(q[((q.size - 1) * p).toInt()])
+        return "n=${q.size} min ${at(0.0)} P10 ${at(0.1)} median ${at(0.5)} P90 ${at(0.9)} max ${at(1.0)}"
     }
 
     /** Every fold scheme on [samples], tables, verdicts, full fit; returns the 500 m spatial-block result. */
@@ -161,9 +184,10 @@ class RealDataEvaluationTest {
     }
 
     /**
-     * Data-consistency diagnostic (reported, never used to filter): received RSSI above a generous line-of-sight
-     * free-space bound — Pt + (Yagi prior + 1σ) + (whip + 1σ) − FSPL(horizontal distance), no body loss — cannot come
-     * from the stated geometry, so those positions/heights are not what the model assumes.
+     * Data-consistency diagnostics. (1) The pre-registered engine rule
+     * [org.meshtastic.core.rfsim.engine.PhysicalBoundCheck] (flag IMPLAUSIBLE_ABOVE_FREE_SPACE, weight 0 in the fit,
+     * still scored by the held-out metrics). (2) For continuity with the first evaluation, its ad-hoc bound — Pt +
+     * (Yagi prior + 1σ) + (whip + 1σ) − FSPL(horizontal distance), no tolerance — reported, never used.
      */
     private fun consistency(samples: List<CalibrationSample>) {
         val maxGain =
@@ -175,10 +199,24 @@ class RealDataEvaluationTest {
         }
         val near = above.count { (it.features[FeatureKeys.DISTANCE_M] ?: 0.0) < NEAR_TX_M }
         out.line(
-            "consistency: ${above.size}/${rssi.size} received samples exceed the LOS free-space bound " +
+            "consistency (first-evaluation bound): ${above.size}/${rssi.size} received samples exceed it " +
                 "($near of them < ${NEAR_TX_M.toInt()} m from TX); " +
                 "${rssi.count { (it.features[FeatureKeys.DISTANCE_M] ?: 0.0) < NEAR_TX_M }} received samples are < " +
                 "${NEAR_TX_M.toInt()} m from TX",
+        )
+        val flagged = rssi.filter { (it.features[CalibrationBridge.IMPLAUSIBLE_ABOVE_FREE_SPACE] ?: 0.0) > 0.0 }
+        val excess = flagged.mapNotNull { it.features[CalibrationBridge.BOUND_EXCESS_DB] }
+        val bands =
+            STRATA_M.zipWithNext().joinToString { (lo, hi) ->
+                val inBand = { s: CalibrationSample ->
+                    (s.features[FeatureKeys.DISTANCE_M] ?: -1.0).let { it >= lo && it < hi }
+                }
+                "${f(lo / KM, 1)}–${f(hi / KM, 1)} km ${flagged.count(inBand)}/${rssi.count(inBand)}"
+            }
+        out.line(
+            "PhysicalBoundCheck (${PhysicalBoundConfig()}): ${flagged.size}/${rssi.size} received samples " +
+                "IMPLAUSIBLE_ABOVE_FREE_SPACE (weight 0 in the fit); by distance: $bands; excess over the bound, dB: " +
+                quantiles(excess),
         )
     }
 
@@ -312,13 +350,45 @@ class RealDataEvaluationTest {
         val local = s.frame.toLocal(tx)
         val host =
             s.buildings.filter { Polygons.contains(it.ring, org.meshtastic.core.rfsim.geo.Vec2(local.x, local.y)) }
+        (s.terrain as? BareEarthTerrain)?.let { bare -> bareEarth(bare, tx) }
         out.line(
-            "TX: DEM ${ground?.let { f(it, 1) }} m (EGM2008), antenna ${EvalConfig.TX_HEIGHT_AGL_M} m above it; " +
+            "TX: ground ${ground?.let { f(it, 1) }} m (EGM2008), antenna ${EvalConfig.TX_HEIGHT_AGL_M} m above it; " +
                 "OSM footprints containing TX: " +
                 host.joinToString {
                     "${it.source.id} h=${f(it.source.heightM, 1)} m (${it.source.heightSource}) " +
                         "roof ${f(it.roofM, 1)} m"
                 },
+        )
+    }
+
+    /** Bare-earth estimate: summary, the TX cell, and the lowering at the observation fixes (aggregate only). */
+    private fun bareEarth(bare: BareEarthTerrain, tx: LatLon) {
+        val st = bare.stats
+        out.line(
+            "bare earth: ${st.cells} cells of ${f(
+                st.cellM,
+                1,
+            )} m, ground ${st.groundCells}, filled ${st.filledCells}, " +
+                "no ground nearby ${st.noGroundNearbyCells}, no data ${st.noDataCells}, clamped ${st.clampedCells}; " +
+                "lowering mean ${f(st.meanLoweringM)} / P90 ${f(st.p90LoweringM)} / max ${f(st.maxLoweringM)} m; " +
+                "mean σ ${f(st.meanSigmaM)} m",
+        )
+        bare.cell(tx)?.let {
+            out.line(
+                "bare earth at TX: ${it.provenance}, coverage ${f(it.coverage)}, DSM ${it.dsmM?.let { d ->
+                    f(d, 1)
+                }} m " +
+                    "→ ground ${it.groundM?.let { g -> f(g, 1) }} m (σ ${f(it.sigmaM, 1)} m)",
+            )
+        }
+        val fixes = EvalSessions.CALIBRATION.mapNotNull { EvalSessions.load(it) }.flatMap { it.observations }
+        val cells = fixes.mapNotNull { bare.cell(it.position) }
+        val filled = setOf(GroundProvenance.PLANE_FIT, GroundProvenance.WEIGHTED_MEAN)
+        out.line(
+            "bare earth at the ${fixes.size} observation fixes: " +
+                "${cells.count { it.provenance == GroundProvenance.DSM_GROUND }} on ground cells, " +
+                "${cells.count { it.provenance in filled }} on filled cells; cell lowering where > 0, m: " +
+                quantiles(cells.filter { it.loweringM > 0.0 }.map { it.loweringM }),
         )
     }
 
@@ -338,6 +408,7 @@ class RealDataEvaluationTest {
         const val NS_PER_MIN = 60_000_000_000L
         const val NS_PER_MS = 1_000_000L
         const val MS_PER_MIN = 60_000.0
+        const val KM = 1_000.0
         val SWEEP_MODELS =
             listOf(CalibrationBridge.FSPL, CalibrationBridge.BUILDINGS, CalibrationBridge.BALANCED, EvalRunner.HYBRID)
     }

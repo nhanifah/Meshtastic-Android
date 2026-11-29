@@ -29,7 +29,7 @@ import org.meshtastic.core.rfsim.model.ValueSource
 
 /** Engine identity, recorded in every snapshot and prediction. Bump [VERSION] when results can change. */
 object Engine {
-    const val VERSION = "rfsim-engine/1.0.0"
+    const val VERSION = "rfsim-engine/1.1.0"
 }
 
 /**

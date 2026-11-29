@@ -16,6 +16,7 @@
  */
 package org.meshtastic.core.rfsim.prop
 
+import kotlinx.serialization.Serializable
 import org.meshtastic.core.rfsim.antenna.Polarization
 import org.meshtastic.core.rfsim.geo.SceneRay
 import org.meshtastic.core.rfsim.model.EnvironmentType
@@ -44,9 +45,23 @@ data class DirectPathConfig(
     val fastMode: Boolean = false,
     /** Environment for the fast-mode clutter allowance; UNKNOWN = no allowance (and a warning). */
     val fastClutterEnvironment: EnvironmentType = EnvironmentType.UNKNOWN,
+    /** Where the receiver is: AUTO infers indoor from the footprint containing it, OUTDOOR is a user declaration. */
+    val rxPlacement: TerminalPlacement = TerminalPlacement.AUTO,
 ) {
     val vertical: Boolean
         get() = polarization != Polarization.HORIZONTAL
+}
+
+/**
+ * Where a terminal is. [AUTO]: indoor when its position lies inside a building prism (P.2109 entry loss applied, the
+ * host excluded from the profile). [OUTDOOR]: the user says it is outside (a vehicle, a rider, a mast), so a fix that
+ * falls inside a footprint is a position error: that footprint is still excluded from the link (the terminal is beside
+ * it, on an unknown side) but no building-entry loss is applied, and the result carries a warning.
+ */
+@Serializable
+enum class TerminalPlacement {
+    AUTO,
+    OUTDOOR,
 }
 
 /** Straight-path geometry between the terminals. Heights are orthometric meters in the terrain datum. */

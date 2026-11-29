@@ -58,6 +58,8 @@ data class Observation(
     val receiverHeightAglM: Double? = null,
     /** RX hardware/antenna group ([IngestObservations.receiverGroup]); one bridge fits one group only. */
     val receiverGroup: String? = null,
+    /** Reported horizontal GPS accuracy (68 % radius) of the fix, meters; null when not reported. */
+    val gpsAccuracyM: Double? = null,
 )
 
 /** Output of [CalibrationBridge.compare]. [improvementClaimed] is true only for an IMPROVED primary verdict. */
@@ -89,13 +91,22 @@ class BridgeReport(
  *
  * Validation is spatial block cross-validation; the verdict is the calib block bootstrap. An improvement is claimed
  * only when the verdict says IMPROVED, never otherwise.
+ *
+ * Every received RSSI is checked against the pre-registered free-space upper bound ([PhysicalBoundCheck], [bounds];
+ * null switches the check off). The result is always reported in the sample's features ([BOUND_EXCESS_DB],
+ * [IMPLAUSIBLE_ABOVE_FREE_SPACE]); with [excludeImplausible] (default) a sample above the bound gets weight 0, so it
+ * never enters the fit, the kriging field or the reception sigmoid. Held-out metrics still score it.
  */
 class CalibrationBridge(
     val scene: Scene,
     val config: SimulationConfig,
     val terms: List<CalibrationTerm> = CalibrationPriors.terms(config.receiver.bodyLoss),
     val kriging: KrigingConfig? = KrigingConfig(),
+    val bounds: PhysicalBoundConfig? = PhysicalBoundConfig(),
+    val excludeImplausible: Boolean = true,
 ) {
+    private val boundCheck = bounds?.let { PhysicalBoundCheck(config, it) }
+
     private val balanced = config.copy(mode = SimulationMode.BALANCED, reflectionOrder = 1)
     private val variants =
         listOf(
@@ -125,6 +136,12 @@ class CalibrationBridge(
             ps?.let { put(features, name, evaluator.physicsRssiDbm(it)) }
         }
         put(features, FSPL, fsplRssiDbm(s))
+        val bound = boundCheck?.check(o.measuredRssiDbm, s.distanceM, o.gpsAccuracyM)
+        val implausible = bound?.flag == PhysicalBoundFlag.IMPLAUSIBLE_ABOVE_FREE_SPACE
+        bound?.let {
+            features[BOUND_EXCESS_DB] = it.excessDb
+            features[IMPLAUSIBLE_ABOVE_FREE_SPACE] = if (implausible) 1.0 else 0.0
+        }
         val base = evaluator.sample(s, o.position, evaluator.physicsRssiDbm(s))
         return base.copy(
             id = o.id,
@@ -136,7 +153,7 @@ class CalibrationBridge(
             received = o.received,
             scope = o.scope,
             features = base.features + features,
-            weight = o.weight,
+            weight = if (implausible && excludeImplausible) 0.0 else o.weight,
         )
     }
 
@@ -209,6 +226,12 @@ class CalibrationBridge(
         const val DEFAULT_BLOCK_M = 500.0
         const val DEFAULT_FOLDS = 5
         private const val HALF_TURN_DEG = 180.0
+
+        /** Feature: measured RSSI minus the [PhysicalBoundCheck] upper bound, dB (> 0 = implausible). */
+        const val BOUND_EXCESS_DB = "qc:boundExcessDb"
+
+        /** Feature: 1 when the RSSI is above the free-space upper bound ([PhysicalBoundFlag]), else 0. */
+        const val IMPLAUSIBLE_ABOVE_FREE_SPACE = "qc:implausibleAboveFreeSpace"
 
         fun rssiKey(model: String) = "rssi:$model"
 

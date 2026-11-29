@@ -95,7 +95,10 @@ Metrics: RSSI MAE, RMSE, mean bias (pred − obs), median AE, P90 AE (type-7 qua
 precision/recall at 0.5, PR-AUC (average precision, as scikit-learn), ROC-AUC (Mann–Whitney with mid-ranks; null with
 one class), reliability bins. Intervals: coverage and mean width.
 
-`ModelComparison.run` fits every `CalibrationPredictor` on the SAME folds and reports per-fold and pooled metrics.
+`ModelComparison.run` fits every `CalibrationPredictor` on the SAME folds and reports per-fold and pooled metrics. Held-out RSSI
+metrics score every `DIRECT_LINK` sample with a measured RSSI **whatever its weight** (weights steer training only), so
+the metric table and the verdict's block bootstrap grade the same pairs; a QC-flagged (weight-0) sample is not fitted
+but is still scored.
 Predictors: `FeaturePredictor` (an uncalibrated physics model whose RSSI sits in a feature, e.g. FSPL, P.1812, terrain,
 building, reflection + diffraction) and `CalibratedHybridPredictor` (calibration + kriging + sigmoid on calibrated
 SINR). `ModelComparison.verdict` runs a spatial block bootstrap (Künsch 1989; 500 m blocks, 2000 resamples) on the

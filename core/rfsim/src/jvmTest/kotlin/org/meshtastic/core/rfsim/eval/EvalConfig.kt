@@ -35,6 +35,7 @@ import org.meshtastic.core.rfsim.lora.Chipset
 import org.meshtastic.core.rfsim.lora.LoraPreset
 import org.meshtastic.core.rfsim.model.EnvironmentType
 import org.meshtastic.core.rfsim.model.Scene
+import org.meshtastic.core.rfsim.prop.TerminalPlacement
 
 /**
  * The evaluation's link setup. Values the user gave are marked USER; everything else is a stated assumption.
@@ -79,6 +80,9 @@ internal object EvalConfig {
             cableLossDb = 0.0,
             chipset = Chipset.SX1262,
             bodyLoss = BodyLoss.DEFAULT,
+            // User metadata: whip in a sling bag on a motorcycle rider — outdoors; a fix inside a footprint is
+            // GPS error.
+            placement = TerminalPlacement.OUTDOOR,
         ),
         modem = ModemConfig(frequencyMHz = F_MHZ, preset = LoraPreset.LONG_FAST),
         radiusM = RADIUS_M,

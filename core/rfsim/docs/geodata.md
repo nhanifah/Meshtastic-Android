@@ -115,6 +115,41 @@ bounding-box overlap (error O(1/32) of that box). Computed in a `LocalFrame`, ca
   conversion applied), `TERRAIN_GAPS`. Counters cover the samples taken so far — the engine should re-read
   `warnings()` after its run.
 
+### Bare earth from a surface model (`BareEarthTerrain`)
+
+`DatasetInfo.surfaceKind` (`TerrainSurfaceKind.DTM / DSM / UNKNOWN`, default UNKNOWN) says what an elevation dataset
+measures. Copernicus GLO-30 (X-band radar) and SRTM (C-band) are **DSMs**: roofs and canopy are in the heights
+(`GeoDatasets.copernicusGlo30/srtmGl1` set DSM). The scene puts OSM buildings and vegetation *on top* of the terrain
+(`surface = terrain + height`), so a DSM counts them twice and bumps the terrain where buildings stand — under an
+11 m statistical house the ground itself was already a few metres high, and a receiver beside a building could sit
+on a DSM "roof".
+
+`SceneAssembler` therefore wraps a DSM terrain (dataset or model info says DSM, not the flat fallback, buildings
+present; `bareEarth = null` switches it off) in `BareEarthTerrain.build(dsm, frame, buildings, vegetation)`:
+
+1. A local grid at the DSM resolution (else 30 m; coarsened to ≤ 4 M cells) over the footprints' extent plus the
+   largest search radius; the DSM is sampled at the cell centres.
+2. Coverage: fraction of 4×4 sub-points per cell inside any building or vegetation ring; the **window coverage**
+   is that smoothed by the tent [¼ ½ ¼]², i.e. a window two cells wide (the cell plus half a cell all round: the
+   DSM's own point spread). Cells with window coverage ≤ 0.10 are **ground** (DSM kept).
+3. Every other cell: ground cells within the first of 60/120/240/480 m that holds ≥ 8 of them; weighted
+   least-squares plane z = a + b·dx + c·dy with w = 1/(r² + cell²) (slope-aware, so hillsides keep their slope);
+   residuals beyond 2.5·max(1.4826·MAD, 0.5 m) dropped and the plane refitted once; ground = a, **clamped ≤ DSM**
+   (never raised). Too few or collinear cells → weighted mean. No ground cell within 480 m → DSM kept,
+   `NO_GROUND_NEARBY`.
+4. Per cell: `GroundProvenance` (DSM_GROUND, PLANE_FIT, WEIGHTED_MEAN, NO_GROUND_NEARBY, NO_DATA), coverage, DSM,
+   ground, lowering, σ = weighted RMS residual·√(1 + p/n) (p = 3 or 1), clamped flag — `BareEarthTerrain.cell(p)`;
+   `stats` summarise the grid.
+5. `elevationM(p)` = DSM(p) − bilinear lowering between cell centres (0 outside the grid): ground cells keep the DSM's
+   own detail, nothing changes away from footprints, and the result is ≤ DSM everywhere. Its `info` is the DSM's with
+   `surfaceKind = DTM` and the version marked "ground estimated". The scene gets a non-degrading
+   `TERRAIN_DSM_GROUND_ESTIMATED` warning with the statistics.
+
+Tests (`BareEarthTerrainTest`): a 10 %/4 % hillside with a ±1 m undulation and three blocks of 18–45 m on a DSM is
+recovered within 0.6 m inside the blocks (σ < 1 m); a house narrower than two cells is partly lowered and never below
+ground; points away from footprints and outside the grid are bit-identical to the DSM; 5 000 random points and a
+"pit" DSM are never raised; the assembler applies it to DSM only, and roofs then stand on the estimated ground.
+
 ### Vertical datum
 
 DEMs are orthometric (GLO-30: EGM2008; SRTM: EGM96). GPS heights are ellipsoidal (WGS84). `GeoidModel`
@@ -148,6 +183,7 @@ undulation raster supplied by the caller (e.g. EGM2008 2.5′). **Without a geoi
 | no DEM at all | `FlatTerrain(flatAssumptionHeightM)` | `TERRAIN_UNAVAILABLE_FLAT_ASSUMPTION` |
 | incomplete OSM ways | dropped | `OSM_GEOMETRY_INCOMPLETE` (informational) |
 | vegetation clearings | ignored | `VEGETATION_HOLES_DROPPED` (informational) |
+| DEM is a surface model and buildings are present | `BareEarthTerrain` over it | `TERRAIN_DSM_GROUND_ESTIMATED` (informational) |
 
 Plus base `Scene.build`'s `BUILDING_NO_GROUND`. `degraded = any warning in GeoWarnings.DEGRADING`.
 
@@ -159,4 +195,7 @@ Plus base `Scene.build`'s `BUILDING_NO_GROUND`. `degraded = any warning in GeoWa
 * Outline-vs-part replacement uses part centroids; partially covered outlines lose the uncovered remainder.
 * Height and material priors are documented assumptions, not fitted; region-specific priors would improve them.
 * EGM96↔EGM2008 differences between GLO-30 and SRTM are flagged, not corrected.
+* Bare earth: DSM "ground" cells still carry cars, unmapped street trees and radar noise; buildings missing from OSM
+  stay in the DSM; a covered area wider than ~1 km keeps its DSM; the lowering is interpolated between cell centres,
+  so footprints narrower than two DSM cells are only partly corrected (as the DSM itself only partly resolves them).
 * `DatasetCache` is single-writer and has no eviction policy.

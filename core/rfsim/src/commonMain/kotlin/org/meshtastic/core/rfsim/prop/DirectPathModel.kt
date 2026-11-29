@@ -84,8 +84,9 @@ class DirectPathModel(val scene: Scene, val config: DirectPathConfig = DirectPat
         val a = RayPoint(scene.frame.toLocal(tx.position).xy, gTx + tx.heightAglM)
         val b = RayPoint(scene.frame.toLocal(rx.position).xy, gRx + rx.heightAglM)
         val txHost = if (config.fastMode) null else hostBuilding(a)
-        val rxHost = if (config.fastMode) null else hostBuilding(b)
-        val hosts = setOfNotNull(txHost, rxHost)
+        val rxFootprint = if (config.fastMode) null else hostBuilding(b)
+        val rxHost = rxFootprint?.takeIf { config.rxPlacement == TerminalPlacement.AUTO }
+        val hosts = setOfNotNull(txHost, rxFootprint)
         val dh = b.heightM - a.heightM
         val curvature = if (config.kFactor.isFinite()) length / (2 * config.kFactor * Wgs84.MEAN_RADIUS_M) else 0.0
         val elevationDeg = (atan(dh / length) - curvature) * 180.0 / PI
@@ -129,7 +130,16 @@ class DirectPathModel(val scene: Scene, val config: DirectPathConfig = DirectPat
                 config.kFactor,
                 P525.wavelengthM(frequencyMHz),
             )
-        val partial = Partial(ctx, profile, hosts, entryTx, entryRx)
+        val notes =
+            listOfNotNull(
+                rxFootprint
+                    ?.takeIf { rxHost == null }
+                    ?.let {
+                        "receiver declared outdoor but its fix is inside ${it.source.id}: " +
+                            "footprint excluded as position error"
+                    },
+            )
+        val partial = Partial(ctx, profile, hosts, entryTx, entryRx, notes)
         return if (config.fastMode) fast(partial, tx, rx) else full(partial)
     }
 
@@ -140,6 +150,7 @@ class DirectPathModel(val scene: Scene, val config: DirectPathConfig = DirectPat
         val hosts: Set<LocalBuilding>,
         val entryTx: BuildingEntryLoss?,
         val entryRx: BuildingEntryLoss?,
+        val notes: List<String>,
     )
 
     private fun full(p: Partial): DirectPathResult {
@@ -154,7 +165,7 @@ class DirectPathModel(val scene: Scene, val config: DirectPathConfig = DirectPat
         val vegDb = P833.lossDb(vegDepth, config.vegetationGammaDbPerM, am)
         val asm = PathAssembler(ctx)
         val paths = ArrayList<PropagationPath>(4)
-        val warnings = baseWarnings(prof)
+        val warnings = baseWarnings(prof).apply { addAll(p.notes) }
         var alt = Alternatives(null, null)
         if (crossings.isEmpty()) {
             val type = if (surface.actual.lineOfSight) PathType.DIRECT_LOS else PathType.DIRECT_OBSTRUCTED_TERRAIN

@@ -68,6 +68,7 @@ object IngestObservations {
                     weight = keep * (m.qcWeight * m.observationConfidence).coerceIn(0.0, 1.0),
                     receiverHeightAglM = session.receiver.profile?.antennaHeightAglM,
                     receiverGroup = group,
+                    gpsAccuracyM = m.gpsAccuracyM,
                 )
             }
         }

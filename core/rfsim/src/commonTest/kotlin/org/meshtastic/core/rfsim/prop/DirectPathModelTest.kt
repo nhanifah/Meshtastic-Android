@@ -33,6 +33,7 @@ import org.meshtastic.core.rfsim.model.Scene
 import org.meshtastic.core.rfsim.model.WallMaterial
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -211,6 +212,22 @@ class DirectPathModelTest {
         assertTrue(entry.p90Db > entry.medianDb)
         // The host building is not an obstacle to itself.
         assertEquals(0, r.obstructingBuildingCount)
+    }
+
+    @Test
+    fun outdoorDeclaredReceiverInsideAFootprintIsAPositionErrorNotAnIndoorReceiver() {
+        val home = box("home", 480.0, -10.0, 500.0, 10.0, 9.0)
+        val auto = model(home).analyze(at(0.0, 0.0, 10.0), at(490.0, 0.0, 1.5), f, iso, iso)
+        val out =
+            model(home, config = DirectPathConfig(rxPlacement = TerminalPlacement.OUTDOOR))
+                .analyze(at(0.0, 0.0, 10.0), at(490.0, 0.0, 1.5), f, iso, iso)
+        assertFalse(out.geometry.rxIndoor)
+        assertNull(out.losses.rxBuildingEntry)
+        // The footprint is still excluded (the rider is beside it), so only the entry loss disappears.
+        assertEquals(0, out.obstructingBuildingCount)
+        val entry = assertNotNull(auto.losses.rxBuildingEntry).medianDb
+        assertEquals(auto.dominant.penetrationLossDb - entry, out.dominant.penetrationLossDb, 1e-9)
+        assertTrue(out.warnings.any { "declared outdoor" in it && "home" in it })
     }
 
     @Test

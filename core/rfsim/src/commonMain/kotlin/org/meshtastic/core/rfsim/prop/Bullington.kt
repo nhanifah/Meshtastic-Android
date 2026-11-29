@@ -20,7 +20,6 @@ package org.meshtastic.core.rfsim.prop
 
 import org.meshtastic.core.rfsim.geo.SceneRay
 import kotlin.math.max
-import kotlin.math.sqrt
 
 /**
  * Bullington result. [lossDb] = Lb (with the edge-count correction), [knifeEdgeDb] = Luc, [v] the Fresnel–Kirchhoff
@@ -47,7 +46,10 @@ data class BullingtonResult(
  * meters. The profile is ([d], [h]) for points 0 until [n], d from the transmitter (d[0] = 0, d[n−1] = path length), h
  * the surface height above the datum (terrain + buildings). [hts]/[hrs] are antenna heights above the same datum. Earth
  * curvature enters through the bulge d1·d2/(2·k·R) ([SceneRay.bulgeM]). All intermediate points are used; the method
- * replaces the profile by ONE equivalent knife edge, so obstacles are never summed.
+ * replaces the profile by ONE equivalent knife edge, so obstacles are never summed. The diffraction parameter of the
+ * edge (vmax on a LOS path, vb otherwise) is the exact path-difference form of [FresnelParameter.exact], which equals
+ * the recommendation's vertical-height form (P.526-15 eq. 26 / P.452-17 eqs. 14 and 18) on the low-elevation paths
+ * those were written for and stays valid on the steep paths near a high transmitter.
  */
 object Bullington {
     fun compute(
@@ -99,9 +101,8 @@ object Bullington {
         for (i in 1 until n - 1) {
             val di = d[i]
             if (di <= 0.0 || di >= total) continue
-            val ray = (hts * (total - di) + hrs * di) / total
-            val clearance = surface(h, i, zero) + SceneRay.bulgeM(di, total - di, k) - ray
-            val v = clearance * sqrt(2.0 * total / (lambda * di * (total - di)))
+            val edge = surface(h, i, zero) + SceneRay.bulgeM(di, total - di, k)
+            val v = FresnelParameter.exact(di, total, edge, hts, hrs, lambda)
             if (v > vmax) {
                 vmax = v
                 at = i
@@ -151,8 +152,7 @@ object Bullington {
         }
         val dbp = ((hrs - hts + srim * total) / (stim + srim)).coerceIn(1e-3, total - 1e-3)
         val hbFlat = hts + stim * dbp
-        val ray = (hts * (total - dbp) + hrs * dbp) / total
-        val vb = (hbFlat - ray) * sqrt(2.0 * total / (lambda * dbp * (total - dbp)))
+        val vb = FresnelParameter.exact(dbp, total, hbFlat, hts, hrs, lambda)
         val luc = P526.knifeEdgeDb(vb)
         return BullingtonResult(
             lossDb = P526.bullingtonCorrectionDb(luc, total / 1000.0),

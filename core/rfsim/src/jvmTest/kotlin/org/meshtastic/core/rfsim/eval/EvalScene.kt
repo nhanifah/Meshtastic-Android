@@ -31,6 +31,7 @@ import org.meshtastic.core.rfsim.geodata.TileTerrain
 import org.meshtastic.core.rfsim.model.DatasetInfo
 import org.meshtastic.core.rfsim.model.EnvironmentType
 import org.meshtastic.core.rfsim.model.TerrainModel
+import org.meshtastic.core.rfsim.model.TerrainSurfaceKind
 import org.meshtastic.core.rfsim.model.VerticalDatum
 import java.io.ByteArrayInputStream
 import java.time.Instant
@@ -137,8 +138,16 @@ internal object EvalSceneBuilder {
             return Triple(DatasetResult.Failed("mapterhorn", "tile fetch failed"), tiles.size, null)
         }
         val at = Instant.ofEpochMilli(latest).toString()
+        // Mapterhorn serves Copernicus GLO-30 over Jakarta: a radar surface model (buildings and canopy included).
         val info =
-            DatasetInfo(GeoFetcher.MAPTERHORN, "z$ZOOM retrieved $at", GeoFetcher.MAPTERHORN_LICENSE, PX_M_Z12, latest)
+            DatasetInfo(
+                GeoFetcher.MAPTERHORN,
+                "z$ZOOM retrieved $at",
+                GeoFetcher.MAPTERHORN_LICENSE,
+                PX_M_Z12,
+                latest,
+                surfaceKind = TerrainSurfaceKind.DSM,
+            )
         val model = TileTerrain({ _, x, y -> tiles[x to y] }, ZOOM, VerticalDatum.EGM2008, info, TILE_PX)
         return Triple(DatasetResult.Loaded(model, info), tiles.size, at)
     }

@@ -28,6 +28,7 @@ import org.meshtastic.core.rfsim.lora.LoraPresets
 import org.meshtastic.core.rfsim.lora.ReceptionModel
 import org.meshtastic.core.rfsim.model.EnvironmentType
 import org.meshtastic.core.rfsim.model.Sourced
+import org.meshtastic.core.rfsim.prop.TerminalPlacement
 
 /**
  * The transmitter. [heightAglM] is the antenna height above the terrain under it; when [heightAmslM] (orthometric, the
@@ -54,7 +55,8 @@ data class TransmitterConfig(
  * [aimAtTransmitter] turns a directional receiver antenna toward the transmitter at each point. [bodyLoss] is the loss
  * of a body-worn receiver (mean and σ, dB, positive = loss; null = not body-worn or not modelled). It is always a prior
  * ([BodyLoss.DEFAULT] is an assumption), subtracted from the RSSI with its σ added to the uncertainty, and refined by
- * calibration through the constant offset term.
+ * calibration through the constant offset term. [placement] OUTDOOR declares the receiver outside any building (a
+ * rider, a vehicle): a fix inside a footprint is then treated as a position error, not as an indoor receiver.
  */
 @Serializable
 data class ReceiverTemplate(
@@ -67,6 +69,7 @@ data class ReceiverTemplate(
     val txPowerDbm: Double? = null,
     val aimAtTransmitter: Boolean = false,
     val bodyLoss: BodyLossPrior? = null,
+    val placement: TerminalPlacement = TerminalPlacement.AUTO,
 )
 
 /**

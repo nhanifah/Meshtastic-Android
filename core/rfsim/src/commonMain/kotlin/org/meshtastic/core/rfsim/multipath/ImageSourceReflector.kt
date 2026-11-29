@@ -53,17 +53,36 @@ class ImageSourceReflector(
 ) {
     /** All valid first-order (and, in high accuracy, selected second-order) reflections, strongest first. */
     fun trace(tx: LinkEndpoint, rx: LinkEndpoint, frequencyHz: Double, txPowerDbm: Double): List<TracedPath> {
-        val candidates =
-            Facades.inEllipse(scene, tx.position.xy, rx.position.xy, config.maxExcessPathM, config.maxFacades)
-        val first = candidates.mapNotNull { (f, _) -> traceChain(listOf(f), tx, rx, frequencyHz, txPowerDbm) }
+        val inEllipse = Facades.inEllipse(scene, tx.position.xy, rx.position.xy, config.maxExcessPathM, Int.MAX_VALUE)
+        val first =
+            firstOrderGeometries(inEllipse.map { it.first }, tx.position, rx.position)
+                .take(config.maxFacades)
+                .mapNotNull { validated(it, tx, rx, frequencyHz, txPowerDbm) }
         val second =
             if (config.highAccuracy) {
-                secondOrder(candidates.map { it.first }, tx, rx, frequencyHz, txPowerDbm)
+                val facing = inEllipse.map { it.first }.filter { faces(it, tx.position) || faces(it, rx.position) }
+                secondOrder(facing, tx, rx, frequencyHz, txPowerDbm)
             } else {
                 emptyList()
             }
         return (first + second).sortedByDescending { it.path.receivedPowerDbm }
     }
+
+    /**
+     * Facades that can host a specular point at all — both terminals on the outward side, the image-source point on the
+     * wall segment and between base and roof ([ReflectionChain.solve], cheap planar geometry) — shortest unfolded path
+     * first. The [ReflectorConfig.maxFacades] cap applies to THIS list, before the expensive visibility tests: a cap on
+     * the raw ellipse list (nearest to the direct line first) keeps mostly walls that straddle the direct ray, where no
+     * specular point exists, and drops the street-canyon walls beside the receiver.
+     */
+    internal fun firstOrderGeometries(facades: List<Facade>, tx: RayPoint, rx: RayPoint): List<ChainGeometry> = facades
+        .asSequence()
+        .filter { faces(it, tx) && faces(it, rx) }
+        .mapNotNull { ReflectionChain.solve(tx, rx, listOf(it)) }
+        .sortedBy { it.lengthM }
+        .toList()
+
+    private fun faces(f: Facade, p: RayPoint) = f.signedDistance(p.xy) > ReflectionChain.SIDE_EPS_M
 
     private fun secondOrder(
         candidates: List<Facade>,
@@ -80,19 +99,29 @@ class ImageSourceReflector(
     }
 
     /** Solve, validate and evaluate one chain; null when geometrically invalid or blocked. */
-    @Suppress("ReturnCount")
     fun traceChain(
         chain: List<Facade>,
         tx: LinkEndpoint,
         rx: LinkEndpoint,
         frequencyHz: Double,
         txPowerDbm: Double,
+    ): TracedPath? = ReflectionChain.solve(tx.position, rx.position, chain)?.let {
+        validated(it, tx, rx, frequencyHz, txPowerDbm)
+    }
+
+    /** Excess-length and visibility checks of a solved chain, then its power; null when too long or blocked. */
+    private fun validated(
+        geo: ChainGeometry,
+        tx: LinkEndpoint,
+        rx: LinkEndpoint,
+        frequencyHz: Double,
+        txPowerDbm: Double,
     ): TracedPath? {
-        val geo = ReflectionChain.solve(tx.position, rx.position, chain) ?: return null
         val direct = tx.position.vectorTo(rx.position).length
-        if (geo.lengthM - direct > config.maxExcessPathM + EXCESS_3D_SLACK_M) return null
-        if (!legsVisible(tx.position, rx.position, geo)) return null
-        return evaluate(geo, tx, rx, frequencyHz, txPowerDbm)
+        val ok =
+            geo.lengthM - direct <= config.maxExcessPathM + EXCESS_3D_SLACK_M &&
+                legsVisible(tx.position, rx.position, geo)
+        return if (ok) evaluate(geo, tx, rx, frequencyHz, txPowerDbm) else null
     }
 
     private fun legsVisible(tx: RayPoint, rx: RayPoint, geo: ChainGeometry): Boolean {

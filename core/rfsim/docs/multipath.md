@@ -15,6 +15,14 @@ All powers are combined in mW. Losses are positive dB. Every path is a base `Pro
 1. **Candidates** (`Facades.inEllipse`): the bounding box of the planar excess-path ellipse
    |TX−P| + |P−RX| ≤ |TX−RX| + `maxExcessPathM` is queried on `Scene.buildingIndex`; each outer-ring edge of the
    returned buildings is then tested exactly by minimising the (convex) focal sum along the edge. Never all buildings.
+   **Pre-filter, then cap** (`firstOrderGeometries`): only walls with both terminals on their outward side and an
+   image-source point on the wall between base and roof are kept (cheap planar geometry), shortest unfolded path
+   first, and `maxFacades` caps THAT list before the expensive visibility tests. Second order uses the walls facing
+   at least one terminal. *Bug fixed (engine 1.1.0):* the cap used to apply to the raw ellipse list sorted by focal
+   sum, which on a long urban link is filled by the walls of buildings that straddle the direct ray (focal sum = d) —
+   walls the ray separates TX from RX on, where no specular point exists. On 41 far Jakarta links (median 56 546
+   walls in the ellipse, 12 with a specular point) none of the specular walls was inside the old 200-wall cap, so
+   no reflection could ever be found beyond 500 m; `ReflectionCandidateTest` reproduces it.
 2. **Geometry** (`ReflectionChain.solve`, image-source method): images I₀ = TX, Iₖ = mirror(Iₖ₋₁, wallₖ);
    back-trace Pₙ = (Iₙ→RX) ∩ wallₙ, Pₖ = (Iₖ→Pₖ₊₁) ∩ wallₖ. Walls are vertical, so the unfolded path is the straight
    line Iₙ→RX: length √(L₂D² + Δh²), height at Pₖ linear in the cumulative planar length.

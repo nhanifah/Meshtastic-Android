@@ -115,6 +115,21 @@ get weight 0 and never enter the RSSI/propagation calibration (override `role` o
 model). Every observation carries its `receiverGroup` (RX profile id / antenna model) and `CalibrationBridge.samples`
 refuses to mix groups with positive weight, so a whip and a Yagi never share one RX-gain offset.
 
+**Physical plausibility (`PhysicalBoundCheck`, pre-registered).** No path can deliver more than free space along the
+shortest possible separation, so every received RSSI is compared with
+RSSI_max = Pt + G_tx,max + G_rx,max − FSPL(d_min) + 6 dB, d_min = max(1 m, d − k·σ_GPS), d the horizontal geodesic
+distance (a lower bound on the antenna separation whatever the uncertain heights are). Upper priors
+(`PhysicalBoundConfig`, fixed before the rule was applied to any data): Yagi ≤ 13 dBi, whip/dipole ≤ 3 dBi, other types
+stated gain + 3 dB (never below the stated gain), 0 dB cable/body/penetration loss, tolerance 6 dB (the two-ray
+constructive-interference ceiling |1 + Γ| ≤ 2, which also absorbs a few dB of RSSI reporting error), k = 2, σ_GPS =
+the fix's reported accuracy (`Observation.gpsAccuracyM`) or 20 m. Above it: `IMPLAUSIBLE_ABOVE_FREE_SPACE` (likely a
+position or setup error). The bridge always records `qc:boundExcessDb` and `qc:implausibleAboveFreeSpace` in the
+sample's features and, by default (`excludeImplausible`), gives the sample weight 0: it never enters the fit, the
+kriging field or the sigmoid, but held-out metrics still score it. There is no distance cut-off.
+
+**Outdoor receivers.** `ReceiverTemplate.placement = OUTDOOR` (see `docs/prop.md`) declares a rider or vehicle: a fix
+inside a footprint is then a position error, not an indoor receiver with P.2109 entry loss.
+
 **Body-worn receivers and unknown gains.** `BodyLoss.DEFAULT` = 6 ± 6 dB, an order-of-magnitude assumption from the
 portable-radio body-loss literature (e.g. Toftgård, Hornsleth & Andersen, IEEE TAP 41(6), 1993), not a table value.
 The prior mean is in the physics (`ReceiverTemplate.bodyLoss`), its σ in the uncertainty. In calibration only the
@@ -143,6 +158,9 @@ parameter; "toward Kemanggisan" is not geocoded. Pass `txGainSigmaDb = YagiPrior
   limit); auto-aim gain, sideways and untilted comparisons; a tall building shadows the street behind it; reflections
   are longer, lossy and on the wall, and never remove power; margin ordering SHORT_FAST < LONG_FAST < LONG_SLOW;
   rooftop beats street level.
+* `PhysicalBoundCheck`: bound by hand (22 + 13 + 3 + 6 − FSPL(500 m) = −41.73 dBm at 540 m with σ_GPS 20 m), the
+  reported accuracy replaces the default, a 1 m floor near the TX; the bridge flags and zero-weights an implausible
+  sample, keeps a plausible one, and only reports when `excludeImplausible = false`.
 * Calibration bridge on synthetic truth: a −6 dB offset is recovered within 3 posterior sd and IMPROVED is claimed;
   with exact physics no improvement is claimed.
 

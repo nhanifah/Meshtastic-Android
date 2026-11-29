@@ -44,6 +44,11 @@ pattern is looked up with.
   4/3, and k = ∞ means flat earth.
 * An endpoint inside a building's prism is **indoor**. Its host building is excluded from the profile and from the
   ray crossings, and its P.2109 entry loss is applied instead.
+* `DirectPathConfig.rxPlacement` (`TerminalPlacement`, from `ReceiverTemplate.placement`): `AUTO` is the rule above.
+  `OUTDOOR` is a user declaration (a rider, a vehicle): a fix that falls inside a footprint is a position error, so the
+  footprint is still excluded (the receiver is beside it, side unknown) but no entry loss is applied, and the result
+  carries a warning. On the Jakarta sessions 241 of the 742 near-TX fixes fell inside footprints and received 19–31 dB
+  of P.2109 entry loss (its elevation term grows to +19 dB at 88°) although the receiver was on a motorcycle.
 
 ## Fresnel clearance and LOS class
 
@@ -67,6 +72,14 @@ interior sample; samples within 1 m of a terminal are skipped. The Fresnel–Kir
   surface profile. On a LOS path the loss is J(vmax); otherwise it is J(vb) at the Bullington point. Then
   Lb = Luc + (1 − e^(−Luc/6))·(10 + 0.02·d_km). The whole profile is replaced by one equivalent edge; knife edges
   are never summed.
+* **Diffraction parameter on steep paths** (`FresnelParameter.exact`). The recommendation writes v with the edge
+  height measured vertically and the distances horizontally (P.526-15 eq. 26; P.452 eqs. 14/18), a small-angle form.
+  Every v in Bullington (vmax and vb) is computed instead from the exact excess path Δ = r1 + r2 − d of the ray bent
+  over the edge: v = ±√(4Δ/λ). It is the same quantity — the Fresnel ellipsoid of P.526 §2 is Δ = n·λ/2 and v² = 2n
+  on it — and equals eq. 26 to O(θ²) at low elevation (tested to < 1 % on random paths below 3°, and on the
+  P.526 hand calculation, vb = 2.0007). It matters near a high antenna: on the Jakarta data (antenna 96 m up,
+  receivers 2–500 m away, elevation −11° to −89°) eq. 26 over-stated v by 1/cos^1.5θ for mid-path edges and by up to
+  ×4 for a wall right in front of the receiver (v 37 → 8.7 on a 186 m link at −28°), i.e. 10–15 dB of spurious loss.
 * **Delta-Bullington** (P.526-15 §4.5, P.452-17 §4.2.3): Ld = Lbulla + max(Ldsph − Lbulls, 0).
   * The terminal heights are taken above the least-squares smooth surface (P.452 §5.1.6.2–3), floored at 1 m as
     a numerical guard.
@@ -140,6 +153,12 @@ warning.
 
 ## Validations (tests)
 
+* **Steep-path v** (`SteepPathDiffractionTest`): eq. 26 recovered at low elevation (P.526 hand case and 200 random
+  paths); an edge on the first Fresnel ellipsoid of a −47° path has |v| = √2 exactly; on a −45° path the exact v equals
+  eq. 26 evaluated in the ray's own frame, and the vertical form is 1/cos^1.5(45°) = 1.68× too large; a real-data
+  wall-in-front geometry by hand (v = 8.68, eq. 26 gives 34.85).
+* **Outdoor-declared receiver** in a footprint: no P.2109 entry, footprint excluded, warning.
+
 * **FSPL**: 92.45 dB at 1 km / 1 GHz.
 * **Knife edge**: J(0) = 6.02 ± 0.02 dB, J(−0.78) ≈ 0, J(1) = 13.9 dB.
 * **Bullington, two edges**: matches a hand calculation in the test (Lb = 28.819 dB), and is less than the naive
@@ -152,6 +171,14 @@ warning.
   narrow-building edges, and fast mode.
 
 ## Limitations
+
+* The Bullington edge correction (1 − e^(−Luc/6))·(10 + 0.02·d_km) of P.526 §4.5.1 is applied to rooftop and corner
+  paths as well as terrain; it was derived for terrain profiles and adds up to 10 dB to an isolated building edge. It
+  is kept because it is the recommendation's method; the real-data calibration's `diffractionScale` 0.48 ± 0.11 beyond
+  500 m (docs/real-data-evaluation.md) is consistent with, but does not prove, an over-statement here.
+* Near a high transmitter the knife-edge model itself is stretched: turning angles above ~60° (a tower roof between a
+  balcony antenna and a street 80 m away) are outside the paraxial Fresnel–Kirchhoff theory; the exact Δ keeps the
+  geometry right, not the theory.
 
 * Building holes (courtyards) are ignored, as in `SceneRay`.
 * A roof is flat at the footprint-centroid ground plus the building height.

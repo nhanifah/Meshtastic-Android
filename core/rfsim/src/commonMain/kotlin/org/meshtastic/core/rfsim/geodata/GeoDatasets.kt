@@ -19,6 +19,7 @@
 package org.meshtastic.core.rfsim.geodata
 
 import org.meshtastic.core.rfsim.model.DatasetInfo
+import org.meshtastic.core.rfsim.model.TerrainSurfaceKind
 
 /**
  * Names and licences of the datasets this package reads. The version is filled in by whoever fetched the data (the
@@ -47,13 +48,22 @@ object GeoDatasets {
     fun msFootprints(version: String, retrievedAtMs: Long? = null) =
         DatasetInfo(MS_FOOTPRINTS, version, MS_LICENSE, null, retrievedAtMs)
 
-    /** Copernicus GLO-30: 1 arc-second (~30 m) posting, heights orthometric on EGM2008. */
-    fun copernicusGlo30(version: String, retrievedAtMs: Long? = null) =
-        DatasetInfo(COPERNICUS_GLO30, version, COPERNICUS_LICENSE, 30.0, retrievedAtMs)
+    /**
+     * Copernicus GLO-30: 1 arc-second (~30 m) posting, heights orthometric on EGM2008. An X-band radar DSM (Copernicus
+     * DEM Product Handbook: "Digital Surface Model ... including buildings, infrastructure and vegetation").
+     */
+    fun copernicusGlo30(version: String, retrievedAtMs: Long? = null) = DatasetInfo(
+        COPERNICUS_GLO30,
+        version,
+        COPERNICUS_LICENSE,
+        30.0,
+        retrievedAtMs,
+        surfaceKind = TerrainSurfaceKind.DSM,
+    )
 
-    /** SRTM GL1: 1 arc-second (~30 m) posting, heights orthometric on EGM96. */
+    /** SRTM GL1: 1 arc-second (~30 m) posting, heights orthometric on EGM96. A C-band radar DSM. */
     fun srtmGl1(version: String, retrievedAtMs: Long? = null) =
-        DatasetInfo(SRTM_GL1, version, SRTM_LICENSE, 30.0, retrievedAtMs)
+        DatasetInfo(SRTM_GL1, version, SRTM_LICENSE, 30.0, retrievedAtMs, surfaceKind = TerrainSurfaceKind.DSM)
 }
 
 /** The `name@version` tag stored in [org.meshtastic.core.rfsim.model.Building.dataset]. */

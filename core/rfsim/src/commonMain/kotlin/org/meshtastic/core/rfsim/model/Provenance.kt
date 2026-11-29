@@ -59,7 +59,21 @@ data class DatasetInfo(
     val resolutionM: Double? = null,
     val retrievedAtMs: Long? = null,
     val checksum: String? = null,
+    /** For elevation datasets: what the heights describe (bare ground or the top of buildings and canopy). */
+    val surfaceKind: TerrainSurfaceKind = TerrainSurfaceKind.UNKNOWN,
 )
+
+/**
+ * What an elevation dataset measures. A DTM is bare earth; a DSM is the first reflective surface (roofs, canopy) — the
+ * radar/photogrammetric global DEMs (Copernicus GLO-30, SRTM) are DSMs. The scene needs bare earth because buildings
+ * and vegetation are added on top of it (`surface = terrain + building height`).
+ */
+@Serializable
+enum class TerrainSurfaceKind {
+    DTM,
+    DSM,
+    UNKNOWN,
+}
 
 /** Vertical reference of a height. GPS heights are ellipsoidal; DEMs (Copernicus GLO-30, SRTM) are geoid-based. */
 @Serializable

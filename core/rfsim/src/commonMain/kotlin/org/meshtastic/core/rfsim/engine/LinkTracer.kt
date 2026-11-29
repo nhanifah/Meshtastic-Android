@@ -120,6 +120,7 @@ internal class LinkTracer(val scene: Scene, val config: SimulationConfig) {
                 polarization = config.transmitter.antenna.polarization,
                 fastMode = !mode.buildingsTraced,
                 fastClutterEnvironment = config.environment,
+                rxPlacement = config.receiver.placement,
             ),
         )
     private val reflector =
