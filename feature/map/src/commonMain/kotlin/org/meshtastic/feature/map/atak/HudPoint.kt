@@ -16,10 +16,20 @@
  */
 package org.meshtastic.feature.map.atak
 
+import androidx.compose.runtime.saveable.Saver
 import org.meshtastic.core.model.Node
 
 /** A point on the map, for the tactical HUD. */
-data class HudPoint(val latitude: Double, val longitude: Double)
+data class HudPoint(val latitude: Double, val longitude: Double) {
+    companion object {
+        /** Keeps a reference point across rotation and process death. */
+        val Saver: Saver<HudPoint?, List<Double>> =
+            Saver(
+                save = { point -> point?.let { listOf(it.latitude, it.longitude) } },
+                restore = { HudPoint(it[0], it[1]) },
+            )
+    }
+}
 
 /** Our own position for the HUD, or null while the node has no valid fix. */
 fun Node?.hudPoint(): HudPoint? = this?.takeIf { it.validPosition != null }?.let { HudPoint(it.latitude, it.longitude) }

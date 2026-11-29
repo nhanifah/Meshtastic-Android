@@ -206,6 +206,12 @@ class TAKMeshIntegration(
     }
 
     /**
+     * Sends [cotMessage] to the mesh on the TAK port the radio supports, true once it is queued. Needs no TAK server or
+     * ATAK client.
+     */
+    suspend fun sendToMesh(cotMessage: CoTMessage): Boolean = sendCoTToMesh(cotMessage) is TakSendOutcome.Sent
+
+    /**
      * Test-only entry point for [TakMeshTestRunner]'s debug self-test: dispatch [cotMessage] through the real
      * production v1/v2 pipeline, but with the protocol explicitly forced via [forceV2] instead of read from the
      * connected radio's firmware (as [useTakV2] does). This lets the self-test exercise BOTH real dispatch paths

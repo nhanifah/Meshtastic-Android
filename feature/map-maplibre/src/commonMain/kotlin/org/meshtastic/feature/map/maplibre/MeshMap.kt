@@ -72,6 +72,7 @@ import org.meshtastic.core.common.util.nowSeconds
 import org.meshtastic.core.model.Node
 import org.meshtastic.feature.map.BaseMapViewModel
 import org.meshtastic.feature.map.MapNodePolicy
+import org.meshtastic.feature.map.atak.TacticalUnitsViewModel
 import org.meshtastic.feature.map.component.MapEngineUnavailable
 import org.meshtastic.feature.map.component.MeshMapFitPadding
 import org.meshtastic.feature.map.maplibre.component.meshMapOrnaments
@@ -82,6 +83,7 @@ import org.meshtastic.feature.map.maplibre.layers.CustomLayers
 import org.meshtastic.feature.map.maplibre.layers.MapOverlayLayers
 import org.meshtastic.feature.map.maplibre.layers.NodeLayers
 import org.meshtastic.feature.map.maplibre.layers.RasterBasemapLayer
+import org.meshtastic.feature.map.maplibre.layers.TacticalUnitLayers
 import org.meshtastic.feature.map.maplibre.layers.TerrainLayers
 import org.meshtastic.feature.map.maplibre.layers.TrackerLayers
 import org.meshtastic.feature.map.maplibre.layers.WaypointLayers
@@ -152,6 +154,8 @@ fun rememberMeshMapState(
     val displayUnits by viewModel.displayUnits.collectAsStateWithLifecycle()
     val trackerViewModel: TrackerViewModel = koinViewModel()
     val tracker by trackerViewModel.state.collectAsStateWithLifecycle()
+    val tacticalViewModel: TacticalUnitsViewModel = koinViewModel()
+    val tactical by tacticalViewModel.state.collectAsStateWithLifecycle()
 
     val scope = rememberCoroutineScope()
     // The style block recomposes on every camera frame (it reads the viewport below); the mesh-wide filter should not.
@@ -164,6 +168,8 @@ fun rememberMeshMapState(
     val trails = remember(tracker, visibleNodes) { tracker.visibleTrails(visibleNodes) }
     val trailColors =
         remember(visibleNodes, tracker.settings.colorMode) { trailColors(visibleNodes, tracker.settings.colorMode) }
+
+    val chipNodes = rememberChipNodes(visibleNodes, tactical.unitNodeNums)
 
     InstallRadarSmoothing()
     val mapState =
@@ -193,7 +199,7 @@ fun rememberMeshMapState(
             }
 
             MeshMapNodeLayers(
-                visibleNodes = visibleNodes,
+                visibleNodes = chipNodes,
                 mapState = state,
                 viewportBounds = viewportBounds,
                 filterState = filterState,
@@ -202,6 +208,10 @@ fun rememberMeshMapState(
                 onClusterMembers = onClusterMembers,
                 scope = scope,
             )
+
+            if (tactical.units.isNotEmpty()) {
+                TacticalUnitLayers(units = tactical.units, onUnitClick = navigateToNodeDetails)
+            }
 
             // Declared last so the user's own position and an in-progress box corner draw above the mesh.
             UserLocationPuck(locationState = locationState, visible = followLocation)
@@ -452,3 +462,13 @@ private fun BoxCornerMarker(corner: Position?) {
  * a dense mesh does not blow the image budget on nodes well off screen.
  */
 private const val CHIP_VIEW_PADDING = 0.5
+
+/**
+ * The nodes drawn as chips: in ATAK mode a node that reports itself as a TAK unit is drawn as that unit instead.
+ * Remembered, not filtered in the style block, which recomposes on every camera frame.
+ */
+@Composable
+private fun rememberChipNodes(visibleNodes: List<Node>, unitNodeNums: Set<Int>): List<Node> =
+    remember(visibleNodes, unitNodeNums) {
+        if (unitNodeNums.isEmpty()) visibleNodes else visibleNodes.filterNot { it.num in unitNodeNums }
+    }

@@ -36,6 +36,8 @@ kotlin {
             // NetworkRepository backs the offline-basemap auto-fallback (see OfflineFallback.kt).
             implementation(projects.core.network)
             implementation(projects.core.repository)
+            // ATAK mode reads TAK units off the mesh through the same decoders the TAK server uses.
+            implementation(projects.core.takserver)
             implementation(libs.meshtastic.protobufs)
             implementation(projects.core.resources)
             implementation(projects.core.ui)

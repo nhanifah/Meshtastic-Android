@@ -463,7 +463,7 @@ fun EntryProviderScope<NavKey>.settingsGraph(
     entry<SettingsRoute.AtakMode> {
         AtakModeScreen(
             onNavigateUp = dropUnlessResumed { backStack.removeLastOrNull() },
-            onOpenDeviceConfig = { backStack.add(SettingsRoute.Device) },
+            onOpenTakConfig = { backStack.add(SettingsRoute.TAK) },
         )
     }
 

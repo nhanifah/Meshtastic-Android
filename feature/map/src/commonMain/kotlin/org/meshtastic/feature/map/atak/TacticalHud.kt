@@ -18,14 +18,22 @@ package org.meshtastic.feature.map.atak
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -41,15 +49,22 @@ import org.meshtastic.core.common.util.bearing
 import org.meshtastic.core.common.util.latLongToMeter
 import org.meshtastic.core.resources.Res
 import org.meshtastic.core.resources.atak_hud_center
+import org.meshtastic.core.resources.atak_hud_clear_reference
 import org.meshtastic.core.resources.atak_hud_range_bearing
+import org.meshtastic.core.resources.atak_hud_reference
 import org.meshtastic.core.resources.atak_hud_self
+import org.meshtastic.core.resources.atak_hud_set_reference
 
 /**
  * ATAK's tactical readouts over a map: a crosshair at the centre, the centre's MGRS grid reference, our own, and the
- * range and bearing from us to the crosshair. Pure overlay, so both map engines draw the same thing; it takes no taps.
+ * range and bearing to the crosshair. Pure overlay, so both map engines draw the same thing.
+ *
+ * Range and bearing are from us, or from a reference point once one is set: pan the crosshair onto a spot, set it as
+ * the reference, then pan onto another to measure between the two.
  */
 @Composable
 fun TacticalHud(center: HudPoint?, self: HudPoint?, modifier: Modifier = Modifier) {
+    var reference by rememberSaveable(stateSaver = HudPoint.Saver) { mutableStateOf<HudPoint?>(null) }
     Box(modifier = modifier.fillMaxSize()) {
         Canvas(modifier = Modifier.align(Alignment.Center).size(CROSSHAIR_SIZE)) {
             val c = Offset(size.width / 2, size.height / 2)
@@ -70,17 +85,39 @@ fun TacticalHud(center: HudPoint?, self: HudPoint?, modifier: Modifier = Modifie
         ) {
             center?.let { Readout(stringResource(Res.string.atak_hud_center), Mgrs.format(it.latitude, it.longitude)) }
             self?.let { Readout(stringResource(Res.string.atak_hud_self), Mgrs.format(it.latitude, it.longitude)) }
-            if (center != null && self != null) {
-                val meters = latLongToMeter(self.latitude, self.longitude, center.latitude, center.longitude)
-                val degrees = bearing(self.latitude, self.longitude, center.latitude, center.longitude)
+            reference?.let {
+                Readout(stringResource(Res.string.atak_hud_reference), Mgrs.format(it.latitude, it.longitude))
+            }
+            val from = reference ?: self
+            if (center != null && from != null) {
+                val meters = latLongToMeter(from.latitude, from.longitude, center.latitude, center.longitude)
+                val degrees = bearing(from.latitude, from.longitude, center.latitude, center.longitude)
                 Text(
                     text =
                     stringResource(Res.string.atak_hud_range_bearing, formatRange(meters), formatBearing(degrees)),
                     style = HUD_TEXT,
                 )
             }
+            Row(modifier = Modifier.padding(top = 4.dp)) {
+                HudButton(stringResource(Res.string.atak_hud_set_reference), enabled = center != null) {
+                    reference = center
+                }
+                if (reference != null) {
+                    Spacer(Modifier.width(12.dp))
+                    HudButton(stringResource(Res.string.atak_hud_clear_reference), enabled = true) { reference = null }
+                }
+            }
         }
     }
+}
+
+@Composable
+private fun HudButton(label: String, enabled: Boolean, onClick: () -> Unit) {
+    Text(
+        text = "[$label]",
+        style = HUD_TEXT.copy(color = if (enabled) HUD_GREEN else HUD_DIM),
+        modifier = Modifier.clickable(enabled = enabled, onClick = onClick).padding(vertical = 6.dp),
+    )
 }
 
 @Composable
@@ -107,6 +144,7 @@ private const val BEARING_DIGITS = 3
 private const val CROSSHAIR_GAP_FRACTION = 0.3f
 private val CROSSHAIR_SIZE = 48.dp
 private val HUD_GREEN = Color(0xFF00FF66)
+private val HUD_DIM = Color(0xFF2E7D4F)
 private val HUD_SHADOW = Color(0x99000000)
 private val HUD_PANEL = Color(0xB3000000)
 private val HUD_TEXT =

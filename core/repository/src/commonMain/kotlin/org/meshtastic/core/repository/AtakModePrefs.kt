@@ -19,12 +19,18 @@ package org.meshtastic.core.repository
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * ATAK mode: the in-app map drawn the way ATAK draws it (a centre crosshair, MGRS grid references, range and bearing
- * from us) alongside the built-in TAK server that hands the mesh to the ATAK app itself. Off by default.
+ * ATAK mode, inside Meshtastic with no ATAK app: the map drawn the way ATAK draws it (TAK units in team colours, a
+ * centre crosshair, MGRS grid references, range and bearing) and, if chosen, our own position sent as a TAK unit. Off
+ * by default.
  */
 interface AtakModePrefs {
     /** Whether the main map shows ATAK's tactical readouts. */
     val tacticalMap: StateFlow<Boolean>
 
     fun setTacticalMap(enabled: Boolean)
+
+    /** Whether our position is sent to the mesh as a TAK unit, with the radio's TAK team and role. Costs airtime. */
+    val broadcastUnit: StateFlow<Boolean>
+
+    fun setBroadcastUnit(enabled: Boolean)
 }

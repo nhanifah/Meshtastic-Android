@@ -42,6 +42,7 @@ kotlin {
             implementation(projects.core.model)
             implementation(projects.core.repository)
             implementation(projects.core.resources)
+            implementation(projects.core.takserver)
             implementation(projects.core.ui)
             implementation(projects.feature.map)
             // Offline terrain math (elevation decode, contour generation, zoom-banded intervals) and storage

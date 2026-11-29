@@ -19,6 +19,7 @@ package org.meshtastic.core.takserver.di
 import org.koin.core.annotation.Module
 import org.koin.core.annotation.Single
 import org.meshtastic.core.di.CoroutineDispatchers
+import org.meshtastic.core.repository.AtakModePrefs
 import org.meshtastic.core.repository.CommandSender
 import org.meshtastic.core.repository.MeshConfigHandler
 import org.meshtastic.core.repository.NodeRepository
@@ -30,6 +31,7 @@ import org.meshtastic.core.takserver.TAKMeshIntegration
 import org.meshtastic.core.takserver.TAKServer
 import org.meshtastic.core.takserver.TAKServerManager
 import org.meshtastic.core.takserver.TAKServerManagerImpl
+import org.meshtastic.core.takserver.TacticalUnitBeacon
 import org.meshtastic.core.takserver.TakCertificateProvider
 import org.meshtastic.core.takserver.createTAKServer
 
@@ -69,4 +71,14 @@ class CoreTakServerModule {
         meshToCotBroadcaster,
         takPrefs,
     )
+
+    @Single
+    fun provideTacticalUnitBeacon(
+        takMeshIntegration: TAKMeshIntegration,
+        nodeRepository: NodeRepository,
+        meshConfigHandler: MeshConfigHandler,
+        serviceRepository: ServiceRepository,
+        atakModePrefs: AtakModePrefs,
+    ): TacticalUnitBeacon =
+        TacticalUnitBeacon(takMeshIntegration, nodeRepository, meshConfigHandler, serviceRepository, atakModePrefs)
 }

@@ -48,6 +48,7 @@ import org.meshtastic.core.resources.getStringSuspend
 import org.meshtastic.core.resources.local_network_permission_denied_hint
 import org.meshtastic.core.takserver.TAKMeshIntegration
 import org.meshtastic.core.takserver.TAKServerManager
+import org.meshtastic.core.takserver.TacticalUnitBeacon
 
 // English fallback for local_network_permission_denied_hint when resource lookup is unavailable. Kept above the
 // class KDoc so that KDoc still binds to the class. Internal so tests can assert the exact surfaced text.
@@ -79,6 +80,8 @@ class MeshServiceOrchestrator(
     private val dispatchers: CoroutineDispatchers,
     private val localNetworkAccess: LocalNetworkAccess,
     private val lastBleNodeRecorder: LastBleNodeRecorder,
+    // ATAK mode's own position report; self-gates on its pref. Nullable so tests need not build one.
+    private val tacticalUnitBeacon: TacticalUnitBeacon? = null,
 ) {
     // Per-start coroutine scope. A fresh scope is created on each start() and cancelled on stop(), so all collectors
     // launched from start() are torn down cleanly and do not accumulate across start/stop/start cycles.
@@ -179,6 +182,8 @@ class MeshServiceOrchestrator(
             }
             .launchIn(newScope)
 
+        tacticalUnitBeacon?.start(newScope)
+
         newScope.handledLaunch { coldStartConnect() }
 
         lastBleNodeRecorder.start(newScope)
@@ -228,6 +233,7 @@ class MeshServiceOrchestrator(
     fun stop() {
         Logger.i { "Stopping mesh service orchestrator" }
         takMeshIntegration.stop()
+        tacticalUnitBeacon?.stop()
         // Best-effort polite goodbye on service teardown (onDestroy / process shutdown). We launch
         // on a fresh detached scope — not the orchestrator's per-start scope — so the subsequent
         // scope.cancel() below doesn't interrupt the short drain delay inside disconnect(). The

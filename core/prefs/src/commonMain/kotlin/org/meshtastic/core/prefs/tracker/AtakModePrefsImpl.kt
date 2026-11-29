@@ -41,7 +41,15 @@ class AtakModePrefsImpl(private val dataStore: UiDataStore, dispatchers: Corouti
         scope.launch { dataStore.edit { it[KEY_TACTICAL_MAP] = enabled } }
     }
 
+    override val broadcastUnit: StateFlow<Boolean> =
+        dataStore.data.map { it[KEY_BROADCAST_UNIT] ?: false }.stateIn(scope, SharingStarted.Eagerly, false)
+
+    override fun setBroadcastUnit(enabled: Boolean) {
+        scope.launch { dataStore.edit { it[KEY_BROADCAST_UNIT] = enabled } }
+    }
+
     companion object {
         private val KEY_TACTICAL_MAP = booleanPreferencesKey("atak_tactical_map")
+        private val KEY_BROADCAST_UNIT = booleanPreferencesKey("atak_broadcast_unit")
     }
 }

@@ -35,20 +35,27 @@ import org.meshtastic.core.repository.RadioTransport
 import org.meshtastic.core.repository.RadioTransportCallback
 import org.meshtastic.proto.AdminMessage
 import org.meshtastic.proto.Config
+import org.meshtastic.proto.Contact
 import org.meshtastic.proto.Data
 import org.meshtastic.proto.DeviceMetadata
 import org.meshtastic.proto.DeviceMetrics
 import org.meshtastic.proto.EnvironmentMetrics
 import org.meshtastic.proto.FromRadio
+import org.meshtastic.proto.Group
+import org.meshtastic.proto.MemberRole
 import org.meshtastic.proto.MeshPacket
 import org.meshtastic.proto.ModuleConfig
 import org.meshtastic.proto.Neighbor
 import org.meshtastic.proto.NeighborInfo
 import org.meshtastic.proto.NodeInfo
+import org.meshtastic.proto.PLI
 import org.meshtastic.proto.PortNum
 import org.meshtastic.proto.QueueStatus
 import org.meshtastic.proto.Routing
+import org.meshtastic.proto.Status
 import org.meshtastic.proto.StatusMessage
+import org.meshtastic.proto.TAKPacket
+import org.meshtastic.proto.Team
 import org.meshtastic.proto.Telemetry
 import org.meshtastic.proto.ToRadio
 import org.meshtastic.proto.User
@@ -511,6 +518,29 @@ class MockRadioTransport(
                     val fix = tracker.loopPosition(tick)
                     lifecycle.runIfOpen {
                         callback.handleFromRadio(tracker.positionPacket(nextPacketId(), fix).encode())
+                        // ...and reports itself as a TAK unit, so ATAK mode has a team-coloured unit to draw.
+                        callback.handleFromRadio(
+                            tracker.takUnitPacket(nextPacketId(), fix, Team.Red, MemberRole.TeamLead).encode(),
+                        )
+                    }
+                }
+            // A second, parked TAK unit in another team.
+            scenario.peers
+                .firstOrNull { it.role != Config.DeviceConfig.Role.TRACKER && it.hops > 0 }
+                ?.let { medic ->
+                    if (tick % TAK_MEDIC_TICK_INTERVAL == 1) {
+                        lifecycle.runIfOpen {
+                            callback.handleFromRadio(
+                                medic
+                                    .takUnitPacket(
+                                        nextPacketId(),
+                                        SimPosition(medic.latitude, medic.longitude, medic.altitude),
+                                        Team.Green,
+                                        MemberRole.Medic,
+                                    )
+                                    .encode(),
+                            )
+                        }
                     }
                 }
             val weatherPeer = scenario.peers.firstOrNull { it.environment != null }
@@ -612,6 +642,57 @@ class MockRadioTransport(
             altitude = altitude,
         )
     }
+
+    /** A legacy (port 72) TAK position report for this peer at [fix], as ATAK mode or an ATAK user would send. */
+    private fun SimPeer.takUnitPacket(id: Int, fix: SimPosition, team: Team, role: MemberRole) = FromRadio.Builder()
+        .also { wb ->
+            wb.packet =
+                packet(
+                    id = id,
+                    to = BROADCAST_ADDR,
+                    ageSeconds = 0,
+                    data =
+                    Data.Builder()
+                        .also { wb ->
+                            wb.portnum = PortNum.ATAK_PLUGIN
+                            wb.payload =
+                                TAKPacket.Builder()
+                                    .also { t ->
+                                        t.contact =
+                                            Contact.Builder()
+                                                .also { c ->
+                                                    c.callsign = shortName
+                                                    c.device_callsign = "DEMO-$num"
+                                                }
+                                                .build()
+                                        t.group =
+                                            Group.Builder()
+                                                .also { g ->
+                                                    g.role = role
+                                                    g.team = team
+                                                }
+                                                .build()
+                                        t.status =
+                                            Status.Builder()
+                                                .also { st -> st.battery = batteryLevel.coerceAtMost(100) }
+                                                .build()
+                                        t.pli =
+                                            PLI.Builder()
+                                                .also { pl ->
+                                                    pl.latitude_i = (fix.latitude * 1e7).toInt()
+                                                    pl.longitude_i = (fix.longitude * 1e7).toInt()
+                                                    pl.altitude = fix.altitude
+                                                }
+                                                .build()
+                                    }
+                                    .build()
+                                    .encode()
+                                    .toByteString()
+                        }
+                        .build(),
+                )
+        }
+        .build()
 
     private fun SimPeer.positionPacket(id: Int, fix: SimPosition, ageSeconds: Int = 0) = FromRadio.Builder()
         .also { wb ->
@@ -902,6 +983,7 @@ class MockRadioTransport(
         const val TRACKER_LOOP_TICKS = 30
         const val TRACKER_LOOP_METERS = 600.0
         const val WEATHER_TICK_INTERVAL = 3
+        const val TAK_MEDIC_TICK_INTERVAL = 3
         const val REPLY_DELAY_MS = 2_500L
         const val ACK_DELAY_MS = 2_000L
 

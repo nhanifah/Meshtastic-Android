@@ -20,11 +20,18 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.meshtastic.core.repository.AtakModePrefs
 
-class FakeAtakModePrefs(initial: Boolean = false) : AtakModePrefs {
+class FakeAtakModePrefs(initial: Boolean = false, broadcast: Boolean = false) : AtakModePrefs {
     private val state = MutableStateFlow(initial)
     override val tacticalMap: StateFlow<Boolean> = state
 
     override fun setTacticalMap(enabled: Boolean) {
         state.value = enabled
+    }
+
+    private val broadcastState = MutableStateFlow(broadcast)
+    override val broadcastUnit: StateFlow<Boolean> = broadcastState
+
+    override fun setBroadcastUnit(enabled: Boolean) {
+        broadcastState.value = enabled
     }
 }

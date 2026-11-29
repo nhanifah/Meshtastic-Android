@@ -206,6 +206,7 @@ import org.meshtastic.feature.map.TRACK_FADE_LEVELS
 import org.meshtastic.feature.map.TRACK_STOP_RADIUS_METERS
 import org.meshtastic.feature.map.atak.HudPoint
 import org.meshtastic.feature.map.atak.TacticalHud
+import org.meshtastic.feature.map.atak.TacticalUnitsViewModel
 import org.meshtastic.feature.map.atak.hudPoint
 import org.meshtastic.feature.map.component.ClusterMemberEntry
 import org.meshtastic.feature.map.component.ClusterMembersDialog
@@ -552,9 +553,16 @@ fun MapView(
 
     val myNodeNum = mapViewModel.myNodeNum
     val relativeTimeBucket = rememberRelativeTimeBucket()
+    val tacticalViewModel: TacticalUnitsViewModel = koinViewModel()
+    val tacticalUnits by tacticalViewModel.state.collectAsStateWithLifecycle()
+    // In ATAK mode a node that reports itself as a TAK unit is drawn as that unit instead of a chip.
+    val chipNodes =
+        remember(filteredNodes, tacticalUnits.unitNodeNums) {
+            filteredNodes.filterNot { it.num in tacticalUnits.unitNodeNums }
+        }
     val nodeClusterItems =
         rememberNodeClusterItems(
-            nodes = if (mode is GoogleMapMode.Main) filteredNodes else emptyList(),
+            nodes = if (mode is GoogleMapMode.Main) chipNodes else emptyList(),
             myNodeNum = myNodeNum,
             relativeTimeBucket = relativeTimeBucket,
         )
@@ -747,6 +755,7 @@ fun MapView(
             MapProperties(
                 mapType = effectiveGoogleMapType,
                 isMyLocationEnabled = isLocationTrackingEnabled && locationPermission.isGranted,
+                mapStyleOptions = if (tacticalMap && isMainMode) TACTICAL_MAP_STYLE else null,
             ),
             onMapLoaded = {
                 isMapLoaded = true
@@ -879,6 +888,9 @@ fun MapView(
                             settings = tracker.settings,
                             cameraPositionState = cameraPositionState,
                         )
+                    }
+                    if (tacticalUnits.units.isNotEmpty()) {
+                        TacticalUnitOverlay(units = tacticalUnits.units, onUnitClick = navigateToNodeDetails)
                     }
                     MainMapContent(
                         nodeClusterItems = nodeClusterItems,
