@@ -36,6 +36,7 @@ import org.meshtastic.core.rfsim.geo.Wgs84
 import org.meshtastic.core.rfsim.geodata.BareEarthTerrain
 import org.meshtastic.core.rfsim.geodata.GroundProvenance
 import org.meshtastic.core.rfsim.geodata.OverpassQuery
+import org.meshtastic.core.rfsim.ingest.QcFlag
 import org.meshtastic.core.rfsim.prop.P525
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -335,7 +336,10 @@ class RealDataEvaluationTest {
             val role = IngestObservations.classify(s.session)
             out.line(
                 "${s.name}: role $role, observations ${o.size} (received $rec, missed $miss), " +
-                    "QC-rejected ${s.measurements.count { it.qcRejected }}, Σweight ${f(o.sumOf { it.weight }, 1)}, " +
+                    "QC-rejected ${s.measurements.count { it.qcRejected }}, " +
+                    "at TX site (dropped) ${s.measurements.count {
+                        QcFlag.AT_TRANSMITTER_SITE in it.qcFlags
+                    }}, Σweight ${f(o.sumOf { it.weight }, 1)}, " +
                     "RSSI median ${rssi.getOrNull(rssi.size / 2)} dBm, " +
                     "range ${rssi.firstOrNull()}…${rssi.lastOrNull()}, " +
                     "observed PDR ${f(rec.toDouble() / (rec + miss), 3)}" +

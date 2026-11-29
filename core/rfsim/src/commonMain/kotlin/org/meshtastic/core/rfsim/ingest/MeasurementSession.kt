@@ -62,6 +62,12 @@ data class StationInfo(
     /** User-stated typical speed, km/h. Never used to invent timestamps. */
     val typicalSpeedKmh: Double? = null,
     val indoorOutdoor: String? = null,
+    /**
+     * True when this (receiving) station began and/or ended the session at the transmitter's site, e.g. carried through
+     * the transmitter's building and its elevator before riding off. Its leading and trailing records near the
+     * transmitter are then not propagation samples and are flagged [QcFlag.AT_TRANSMITTER_SITE]. User metadata.
+     */
+    val startsOrEndsAtTransmitterSite: Boolean? = null,
 )
 
 /** LoRa modem settings shared by both ends. Frequencies in MHz, bandwidth in kHz. */

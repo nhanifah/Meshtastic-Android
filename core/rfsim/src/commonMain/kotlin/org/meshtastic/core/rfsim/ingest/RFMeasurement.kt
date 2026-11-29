@@ -80,6 +80,13 @@ enum class QcFlag {
 
     /** hops unknown, attributed to the direct link only because the session declares it (user-provided). */
     DIRECT_BY_DECLARATION,
+
+    /**
+     * Leading or trailing record of a session whose receiver started or ended at the transmitter's site (user
+     * declaration, see [StationInfo.startsOrEndsAtTransmitterSite]): inside the TX building, its elevator, a stale GPS
+     * fix. Kept for statistics, never a propagation or calibration sample.
+     */
+    AT_TRANSMITTER_SITE,
 }
 
 /**

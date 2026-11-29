@@ -42,11 +42,11 @@ import org.meshtastic.core.rfsim.prop.TerminalPlacement
  *
  * * TX: KML target position (node DB), 22 dBm (USER), 7-element Yagi prior [YagiPrior] (11 ± 2.5 dBi, assumption) at a
  *   parameter azimuth, antenna at [TX_HEIGHT_AMSL_M] m above mean sea level (USER, GPS altitude; taken as orthometric,
- *   the DEM datum: EGM96 and EGM2008 differ by well under a meter here), on floor 19 (USER) of CityLofts Sudirman
- *   (OSM way/155097883: 28 levels, 116.5 m), so ~35 m of the tower rises above the antenna. The TX fix lies just north of
+ *   the DEM datum: EGM96 and EGM2008 differ by well under a meter here), on floor 19 (USER) of CityLofts Sudirman (OSM
+ *   way/155097883: 28 levels, 116.5 m), so ~35 m of the tower rises above the antenna. The TX fix lies just north of
  *   the tower's north facade, the side the Yagi looks out of. `RFSIM_TX_VARIANT=floor19` swaps the GPS altitude for a
- *   floor-count height ([floor19AglM]); window or balcony loss is unknown and absorbed by the constant offset, as is the
- *   cable loss (unknown, 0 dB here).
+ *   floor-count height ([floor19AglM]); window or balcony loss is unknown and absorbed by the constant offset, as is
+ *   the cable loss (unknown, 0 dB here).
  * * RX: Heltec V3 (SX1262, USER) whip at [RX_HEIGHT_AGL_M] (assumption: bag beside a seated rider's stomach), omni
  *   [RX_WHIP_GAIN_DBI] dBi (assumption, ±[RX_GAIN_SIGMA_DB] dB in the offset prior), body loss [BodyLoss.DEFAULT].
  * * LONG_FAST at 922.875 MHz (USER), DENSE_URBAN (USER description), first-order reflections in BALANCED.

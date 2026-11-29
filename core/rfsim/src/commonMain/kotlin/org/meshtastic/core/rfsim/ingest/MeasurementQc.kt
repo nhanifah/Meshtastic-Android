@@ -35,6 +35,9 @@ import org.meshtastic.core.rfsim.geo.LatLon
  * - Weights: accuracy factor = 1 / (1 + (accuracy / [accuracyScaleM])²), [unknownAccuracyFactor] when accuracy is not
  *   reported (RADIO fixes), times observation confidence, divided by the number of packet events in the same
  *   [spatialBinM] cell so a long stationary stop counts like one location.
+ * - [transmitterSiteRadiusM] 250 m: when the session declares the receiver started or ended at the transmitter's site,
+ *   the leading/trailing records stay within this radius of the TX until the receiver really leaves. Indoor GPS near a
+ *   tower wanders 30–170 m (Jakarta sessions), and the run length is stable between 200 and 300 m there.
  */
 private const val DEFAULT_SATURATION_RSSI_DBM = -35.0
 
@@ -55,6 +58,7 @@ data class QcConfig(
     val accuracyScaleM: Double = 10.0,
     val unknownAccuracyFactor: Double = 0.7,
     val metadataIncompleteScore: Double = 0.5,
+    val transmitterSiteRadiusM: Double = 250.0,
     val rejectFlags: Set<QcFlag> =
         setOf(QcFlag.POSITION_MISSING, QcFlag.GPS_ACCURACY_REJECT, QcFlag.UNREALISTIC_SPEED, QcFlag.UNKNOWN_KIND),
 )
@@ -97,6 +101,7 @@ object MeasurementQc {
         QcSequenceChecks.run(work)
         QcMotion.run(work, config)
         QcSignalChecks.run(work, config, metadata)
+        QcSiteDwell.run(work, config, session)
         work.forEach { it.rejected = it.flags.any { f -> f in config.rejectFlags } }
         SpatialWeights.assign(work, config)
         val out = work.map { finish(it) }
@@ -119,6 +124,7 @@ object MeasurementQc {
                 m.linkAttribution == LinkAttribution.DIRECT_CANDIDATE &&
                 m.rssiDbm != null &&
                 m.calculatedDistanceM != null &&
+                QcFlag.AT_TRANSMITTER_SITE !in w.flags &&
                 !w.rejected
         return m.copy(
             qcFlags = w.flags.toSet(),

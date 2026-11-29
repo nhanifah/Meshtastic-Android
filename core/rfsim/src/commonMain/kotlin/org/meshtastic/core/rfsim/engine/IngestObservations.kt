@@ -19,13 +19,15 @@ package org.meshtastic.core.rfsim.engine
 import org.meshtastic.core.rfsim.calib.SampleScope
 import org.meshtastic.core.rfsim.ingest.LinkAttribution
 import org.meshtastic.core.rfsim.ingest.MeasurementSession
+import org.meshtastic.core.rfsim.ingest.QcFlag
 import org.meshtastic.core.rfsim.ingest.RFMeasurement
 
 /**
  * Adapter from normalized ingest data ([RFMeasurement] + [MeasurementSession]) to [Observation]s.
  *
- * * TRACK rows (no packet) and rows without a position or rejected by QC are dropped; the weight is QC weight ×
- *   observation confidence.
+ * * TRACK rows (no packet), rows without a position, rows rejected by QC and rows logged at the transmitter's site
+ *   ([QcFlag.AT_TRANSMITTER_SITE]: not propagation samples) are dropped; the weight is QC weight × observation
+ *   confidence.
  * * A RECEIVED row is DIRECT_LINK when it is a direct candidate (hops 0, or the session's user declaration that no
  *   relay was possible); its RSSI is used only then. Relayed or hop-unknown receptions are NETWORK and carry no RSSI.
  * * A MISSED row is a DIRECT_LINK label only under a direct-link declaration (with no relay, a loss can only be a loss
@@ -52,7 +54,7 @@ object IngestObservations {
         return measurements.mapNotNull { m ->
             val pos = m.bestPosition
             val label = m.packetReceived
-            if (pos == null || label == null || m.qcRejected) {
+            if (pos == null || label == null || m.qcRejected || QcFlag.AT_TRANSMITTER_SITE in m.qcFlags) {
                 null
             } else {
                 val direct = if (label) m.linkAttribution == LinkAttribution.DIRECT_CANDIDATE else declared
