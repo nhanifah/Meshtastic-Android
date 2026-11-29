@@ -76,7 +76,11 @@ class RealSessionMetadataTest {
             assertEquals(ValueSource.UNKNOWN, session.provenanceOf("transmitter.profile.cableLossDb"))
             assertNull(session.transmitter.profile?.cableLossDb)
             assertNull(session.receiver.profile?.antennaGainDbi)
-            assertEquals(true, session.receiver.bodyWorn)
+            if (name.contains("buntut")) {
+                assertEquals(true, session.receiver.bodyWorn)
+            } else {
+                assertNull(session.receiver.bodyWorn)
+            }
         }
     }
 }
