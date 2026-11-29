@@ -58,7 +58,12 @@ object RangeTestNormalizer {
         val missed = row.kind == RowKind.MISSED
         val received = row.kind == RowKind.RECEIVED
         val txId = session?.transmitter?.nodeId
+        val declared = session?.directLinkDeclaration
+        val attribution = attribution(row, declared != null)
+        val byDeclaration = attribution == LinkAttribution.DIRECT_CANDIDATE && row.hops == null
         val flags = buildSet {
+            if (row.timeMillis == null) add(QcFlag.NO_TIMESTAMP)
+            if (byDeclaration) add(QcFlag.DIRECT_BY_DECLARATION)
             if (segment.reset) add(QcFlag.SEQ_RESET)
             if (segment.wrapped) add(QcFlag.SEQ_WRAPAROUND)
             if (row.kind == RowKind.UNKNOWN) add(QcFlag.UNKNOWN_KIND)
@@ -82,26 +87,30 @@ object RangeTestNormalizer {
             hops = if (missed) null else row.hops,
             reportedDistanceM = row.distanceM,
             originalTxId = txId,
-            lastHopTxId = if (received && row.hops == 0) txId else null,
+            lastHopTxId = if (attribution == LinkAttribution.DIRECT_CANDIDATE) txId else null,
             receiverId = session?.receiver?.nodeId,
             calculatedDistanceM = geodesic?.distanceM,
             bearingFromTxDeg = geodesic?.initialBearingDeg,
             packetReceived = if (row.kind.isPacketEvent) received else null,
-            linkAttribution = attribution(row),
-            observationConfidence = confidence(row.kind, config),
-            timestampInferred = missed,
+            linkAttribution = attribution,
+            observationConfidence = declared?.takeIf { byDeclaration }?.confidence ?: confidence(row.kind, config),
+            timestampInferred = missed && row.timeMillis != null,
             positionInferred = missed,
-            calibrationEligible = received && row.hops == 0 && row.rssiDbm != null && tx != null && rx != null,
+            calibrationEligible =
+            attribution == LinkAttribution.DIRECT_CANDIDATE && row.rssiDbm != null && tx != null && rx != null,
             qcFlags = flags,
             rawRow = row.rawRow,
         )
     }
 
-    /** DIRECT (hops 0) / RELAYED (hops > 0) / UNKNOWN (null hops, MISSED, unknown kind) / NOT_APPLICABLE (TRACK). */
-    fun attribution(row: MeshtasticRangeTestRow): LinkAttribution = when {
+    /**
+     * DIRECT (hops 0) / RELAYED (hops > 0) / UNKNOWN (null hops, MISSED, unknown kind) / NOT_APPLICABLE (TRACK).
+     * [declaredDirect] (a session [DirectLinkDeclaration]) turns null hops of a RECEIVED row into DIRECT.
+     */
+    fun attribution(row: MeshtasticRangeTestRow, declaredDirect: Boolean = false): LinkAttribution = when {
         row.kind == RowKind.TRACK -> LinkAttribution.NOT_APPLICABLE
         row.kind != RowKind.RECEIVED -> LinkAttribution.UNKNOWN
-        row.hops == null -> LinkAttribution.UNKNOWN
+        row.hops == null -> if (declaredDirect) LinkAttribution.DIRECT_CANDIDATE else LinkAttribution.UNKNOWN
         row.hops == 0 -> LinkAttribution.DIRECT_CANDIDATE
         else -> LinkAttribution.RELAYED_CANDIDATE
     }

@@ -72,7 +72,7 @@ class RangeTest8RegressionTest {
         assertEquals(8.0, snr.max)
         assertEquals(3950.3, assertNotNull(stats.reportedDistanceM).max)
         assertEquals(965, stats.locationSources["PHONE"])
-        assertEquals(3780.846, stats.durationS, 1e-9)
+        assertEquals(3780.846, assertNotNull(stats.durationS), 1e-9)
 
         ms.filter { it.kind == RowKind.MISSED }
             .forEach {

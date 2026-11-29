@@ -67,8 +67,9 @@ internal object QcSequenceChecks {
         rows
             .sortedBy { it.m.recordIndex }
             .forEach { w ->
-                if (w.m.timestampMs < maxTime) w.flags += QcFlag.OUT_OF_ORDER_ROW
-                maxTime = maxOf(maxTime, w.m.timestampMs)
+                val t = w.m.timestampMs
+                if (t != null && t < maxTime) w.flags += QcFlag.OUT_OF_ORDER_ROW
+                if (t != null) maxTime = maxOf(maxTime, t)
             }
     }
 }

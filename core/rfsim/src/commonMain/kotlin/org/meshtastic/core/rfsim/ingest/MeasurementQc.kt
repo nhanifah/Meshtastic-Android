@@ -116,7 +116,7 @@ object MeasurementQc {
         val m = w.m
         val eligible =
             m.kind == RowKind.RECEIVED &&
-                m.hops == 0 &&
+                m.linkAttribution == LinkAttribution.DIRECT_CANDIDATE &&
                 m.rssiDbm != null &&
                 m.calculatedDistanceM != null &&
                 !w.rejected

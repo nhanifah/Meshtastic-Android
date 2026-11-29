@@ -137,6 +137,7 @@ class PdrAndStatisticsTest {
         assertEquals(-99.5, rssi.median)
         assertEquals(1.0, assertNotNull(s.snrDb).median)
         assertEquals(120.0, s.durationS)
+        assertTrue(s.timestampsAvailable)
         assertEquals(3 * 110.672, s.routeDistanceM, 0.01)
         assertEquals(442.7, assertNotNull(s.reportedDistanceM).max)
         assertEquals(14, s.locationSources["PHONE"])

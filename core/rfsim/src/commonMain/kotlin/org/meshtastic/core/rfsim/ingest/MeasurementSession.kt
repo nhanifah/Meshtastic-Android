@@ -71,6 +71,18 @@ data class EnvironmentInfo(
     val weather: String? = null,
 )
 
+/**
+ * A user's statement that every received beacon came over the direct link (single sender, no other node could relay, or
+ * hop limit 0). Off by default. With it, RECEIVED rows whose hops are unknown become DIRECT_CANDIDATE with [confidence]
+ * as observation confidence and flag DIRECT_BY_DECLARATION; an explicit hops > 0 still wins.
+ */
+@Serializable
+data class DirectLinkDeclaration(
+    val reason: String,
+    val confidence: Double = 0.5,
+    val source: ValueSource = ValueSource.USER_PROVIDED,
+)
+
 /** How the `hops` column was derived. The native app writes `hop_start − hop_limit`, null when hop_start == 0. */
 @Serializable
 enum class HopSemantics {
@@ -95,6 +107,8 @@ data class MeasurementSession(
     val modem: ModemInfo = ModemInfo(),
     val environment: EnvironmentInfo = EnvironmentInfo(),
     val hopSemantics: HopSemantics = HopSemantics.HOP_START_MINUS_HOP_LIMIT,
+    /** User-provided override: all receptions are direct. Null (default) = no such assumption. */
+    val directLinkDeclaration: DirectLinkDeclaration? = null,
     val metadataProvenance: Map<String, ValueSource> = emptyMap(),
     val metadataConfidence: Map<String, Double> = emptyMap(),
     val metadataOrigin: Map<String, String> = emptyMap(),

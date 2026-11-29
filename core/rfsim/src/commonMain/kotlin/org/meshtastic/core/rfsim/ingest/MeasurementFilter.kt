@@ -68,8 +68,7 @@ data class MeasurementFilter(
         within(m.snrDb, minSnrDb, maxSnrDb) &&
         within(m.gpsAccuracyM, null, maxGpsAccuracyM) &&
         (hops == null || m.hops in hops) &&
-        (fromMs == null || m.timestampMs >= fromMs) &&
-        (toMs == null || m.timestampMs <= toMs)
+        within(m.timestampMs?.toDouble(), fromMs?.toDouble(), toMs?.toDouble())
 
     private fun flags(m: RFMeasurement): Boolean =
         (!calibrationEligibleOnly || m.calibrationEligible) && (!excludeRejected || !m.qcRejected)

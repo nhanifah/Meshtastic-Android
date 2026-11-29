@@ -125,11 +125,18 @@ object PdrCalculator {
     ): DirectLinkPdr {
         val ids = measurements.map { it.sessionId }.toSet()
         val relevant = sessions.filter { it.sessionId in ids }
-        val hopLimitZero = relevant.isNotEmpty() && relevant.size == ids.size && relevant.all { it.modem.hopLimit == 0 }
+        val complete = relevant.isNotEmpty() && relevant.size == ids.size
+        val hopLimitZero = complete && relevant.all { it.modem.hopLimit == 0 }
+        val declared = complete && relevant.all { it.directLinkDeclaration != null }
         val direct = measurements.count { it.linkAttribution == LinkAttribution.DIRECT_CANDIDATE }
         val relayed = measurements.count { it.linkAttribution == LinkAttribution.RELAYED_CANDIDATE }
-        return if (hopLimitZero && relayed == 0) {
-            val reason = "hop limit 0 on every session: every delivered beacon is direct"
+        return if ((hopLimitZero || declared) && relayed == 0) {
+            val reason =
+                if (hopLimitZero) {
+                    "hop limit 0 on every session: every delivered beacon is direct"
+                } else {
+                    "user-declared direct link on every session (USER_PROVIDED assumption, not measured)"
+                }
             DirectLinkPdr(true, reason, estimate(outcomes, config.z))
         } else {
             DirectLinkPdr(

@@ -118,7 +118,7 @@ class NormalizerAndQcTest {
         val unknown = ms.single { it.kind == RowKind.UNKNOWN }
         assertTrue(unknown.qcRejected)
         assertEquals(15, ms.size, "QC never deletes")
-        assertTrue(ms.zipWithNext().all { (a, b) -> a.timestampMs <= b.timestampMs })
+        assertTrue(ms.zipWithNext().all { (a, b) -> (a.timestampMs ?: 0) <= (b.timestampMs ?: 0) })
     }
 
     @Test

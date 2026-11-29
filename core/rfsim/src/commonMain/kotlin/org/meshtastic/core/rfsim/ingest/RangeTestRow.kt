@@ -73,7 +73,8 @@ data class MeshtasticRangeTestRow(
     val lineNumber: Long,
     /** 0-based index among data records, in file order. */
     val recordIndex: Long,
-    val timeMillis: Long,
+    /** Null when the source has no timestamps at all (the app's KML export); never replaced by a guess. */
+    val timeMillis: Long?,
     val kind: RowKind,
     val rawKind: String,
     val seq: Long?,
@@ -117,6 +118,8 @@ enum class IssueCode {
     UNEXPECTED_FIELD_FOR_KIND,
     MISSING_FIELD_FOR_KIND,
     BLANK_LINE,
+    UNKNOWN_PLACEMARK,
+    MISSING_COORDINATES,
 }
 
 /** A problem found while reading the file. [lineNumber] is 1-based; 0 means the whole file. */
@@ -146,4 +149,13 @@ data class ParseSummary(
 
 /** Everything parsed from a file, held in memory: use [RangeTestCsv.parse] with a callback for very large files. */
 @Serializable
-data class ParseResult(val summary: ParseSummary, val rows: List<MeshtasticRangeTestRow>, val issues: List<ParseIssue>)
+data class ParseResult(
+    val summary: ParseSummary,
+    val rows: List<MeshtasticRangeTestRow>,
+    val issues: List<ParseIssue>,
+    /** The transmitter placemark of a KML export (its node-DB position at export time); null for CSV. */
+    val target: KmlTarget? = null,
+)
+
+/** Target (transmitter) placemark of a KML export. */
+@Serializable data class KmlTarget(val name: String, val position: org.meshtastic.core.rfsim.geo.LatLon?)

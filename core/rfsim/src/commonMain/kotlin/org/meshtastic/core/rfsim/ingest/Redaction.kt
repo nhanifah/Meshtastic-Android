@@ -109,7 +109,8 @@ object Redaction {
     }
 
     private fun zone(measurements: List<RFMeasurement>, mode: RedactionMode.PrivacyZone): RedactedExport {
-        val positioned = measurements.filter { it.receiverPosition != null }.sortedBy { it.timestampMs }
+        val order = compareBy<RFMeasurement>({ it.timestampMs }, { it.recordIndex })
+        val positioned = measurements.filter { it.receiverPosition != null }.sortedWith(order)
         val centers =
             mode.centers +
                 if (mode.includeStartEnd) {

@@ -62,7 +62,9 @@ data class SessionStatistics(
     val locationSources: Map<String, Int>,
     val firstMs: Long?,
     val lastMs: Long?,
-    val durationS: Double,
+    /** False for sources without time (KML): duration, speeds and time bins are then not available (null/empty). */
+    val timestampsAvailable: Boolean,
+    val durationS: Double?,
     val routeDistanceM: Double,
     val speedMps: SummaryStats?,
     val distanceSeries: List<DistanceSeriesPoint>,
@@ -79,8 +81,8 @@ data class SessionStatistics(
             val report = pdr ?: PdrCalculator.compute(measurements)
             val packets = measurements.filter { it.kind.isPacketEvent }
             val received = measurements.filter { it.kind == RowKind.RECEIVED }
-            val first = measurements.minOfOrNull { it.timestampMs }
-            val last = measurements.maxOfOrNull { it.timestampMs }
+            val first = measurements.mapNotNull { it.timestampMs }.minOrNull()
+            val last = measurements.mapNotNull { it.timestampMs }.maxOrNull()
             val seqs = packets.mapNotNull { it.seqUnwrapped }
             val track = trackStats(measurements)
             return SessionStatistics(
@@ -111,14 +113,15 @@ data class SessionStatistics(
                 locationSources = measurements.groupingBy { it.locationSource ?: "" }.eachCount(),
                 firstMs = first,
                 lastMs = last,
-                durationS = if (first == null || last == null) 0.0 else (last - first) / MS_PER_S,
+                timestampsAvailable = first != null,
+                durationS = if (first == null || last == null) null else (last - first) / MS_PER_S,
                 routeDistanceM = track.first,
                 speedMps = SummaryStats.of(track.second),
                 distanceSeries = series(packets, distanceBinM),
             )
         }
 
-        /** Route length (m) and per-pair speeds (m/s) along TRACK fixes, per segment. */
+        /** Route length (m, in TRACK order) and per-pair speeds (m/s, only between timed fixes), per segment. */
         private fun trackStats(measurements: List<RFMeasurement>): Pair<Double, List<Double>> {
             var route = 0.0
             val speeds = ArrayList<Double>()
@@ -129,17 +132,23 @@ data class SessionStatistics(
                 .groupBy { it.sessionId to it.segmentId }
                 .values
                 .forEach { fixes ->
-                    fixes
-                        .sortedBy { it.timestampMs }
-                        .zipWithNext()
-                        .forEach { (a, b) ->
-                            val pa = TimedFix(a.timestampMs, checkNotNull(a.receiverPosition))
-                            val pb = TimedFix(b.timestampMs, checkNotNull(b.receiverPosition))
-                            route += Wgs84.distanceM(pa.position, pb.position)
-                            TrackInterpolator.speed(pa, pb)?.let { speeds += it }
-                        }
+                    fixes.sortedWith(
+                        compareBy({ it.timestampMs }, { it.recordIndex }),
+                    ).zipWithNext().forEach { (a, b) ->
+                        route += Wgs84.distanceM(checkNotNull(a.receiverPosition), checkNotNull(b.receiverPosition))
+                        pairSpeed(a, b)?.let { speeds += it }
+                    }
                 }
             return route to speeds
+        }
+
+        private fun pairSpeed(a: RFMeasurement, b: RFMeasurement): Double? {
+            val ta = a.timestampMs
+            val tb = b.timestampMs
+            val pa = a.receiverPosition
+            val pb = b.receiverPosition
+            if (ta == null || tb == null || pa == null || pb == null) return null
+            return TrackInterpolator.speed(TimedFix(ta, pa), TimedFix(tb, pb))
         }
 
         private fun series(packets: List<RFMeasurement>, binM: Double): List<DistanceSeriesPoint> = packets

@@ -43,7 +43,7 @@ internal object QcMotion {
                 val fixes =
                     segment
                         .filter { it.m.kind == RowKind.TRACK && QcFlag.UNREALISTIC_SPEED !in it.flags }
-                        .mapNotNull { w -> w.m.receiverPosition?.let { TimedFix(w.m.timestampMs, it) } }
+                        .mapNotNull { w -> fix(w) }
                 val track = TrackInterpolator(fixes)
                 segment.filter { it.m.kind != RowKind.TRACK }.forEach { place(it, track, config) }
             }
@@ -53,7 +53,7 @@ internal object QcMotion {
     private fun speedOutliers(segment: List<QcWork>, config: QcConfig) {
         var previous: QcWork? = null
         segment
-            .filter { !it.m.positionInferred && it.m.receiverPosition != null }
+            .filter { !it.m.positionInferred && it.m.receiverPosition != null && it.m.timestampMs != null }
             .sortedWith(compareBy({ it.m.timestampMs }, { it.m.recordIndex }))
             .forEach { w ->
                 val p = previous
@@ -66,13 +66,23 @@ internal object QcMotion {
             }
     }
 
-    private fun impliedSpeed(a: QcWork, b: QcWork): Double {
-        val dt = maxOf(b.m.timestampMs - a.m.timestampMs, MIN_DT_MS)
-        return Wgs84.distanceM(checkNotNull(a.m.receiverPosition), checkNotNull(b.m.receiverPosition)) * MS_PER_S / dt
+    private fun fix(w: QcWork): TimedFix? {
+        val t = w.m.timestampMs
+        val p = w.m.receiverPosition
+        return if (t == null || p == null) null else TimedFix(t, p)
     }
 
+    private fun impliedSpeed(a: QcWork, b: QcWork): Double {
+        val fa = checkNotNull(fix(a))
+        val fb = checkNotNull(fix(b))
+        val dt = maxOf(fb.timeMs - fa.timeMs, MIN_DT_MS)
+        return Wgs84.distanceM(fa.position, fb.position) * MS_PER_S / dt
+    }
+
+    /** Rows without time get no interpolation (they already carry NO_TIMESTAMP). */
     private fun place(w: QcWork, track: TrackInterpolator, config: QcConfig) {
-        val r = track.at(w.m.timestampMs, config.maxInterpolationGapMs)
+        val time = w.m.timestampMs ?: return
+        val r = track.at(time, config.maxInterpolationGapMs)
         when (r.status) {
             InterpolationStatus.OK -> {
                 w.interpolated = r.position

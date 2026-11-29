@@ -64,8 +64,9 @@ object SessionSegmenter {
         val state = State()
         return rows.map { row ->
             val previous = state.lastTime
-            if (previous != null && row.timeMillis - previous > config.maxGapMs) state.newSegment()
-            state.lastTime = row.timeMillis
+            val time = row.timeMillis
+            if (previous != null && time != null && time - previous > config.maxGapMs) state.newSegment()
+            if (time != null) state.lastTime = time
             val raw = row.seq?.takeIf { row.kind.isPacketEvent }
             if (raw == null) SegmentAssignment(state.segment, row.seq, false, false) else state.place(raw, config)
         }

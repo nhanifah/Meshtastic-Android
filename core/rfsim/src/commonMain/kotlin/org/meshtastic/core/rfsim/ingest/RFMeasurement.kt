@@ -74,6 +74,12 @@ enum class QcFlag {
     METADATA_INCOMPLETE,
     REPEATED_LOCATION,
     UNKNOWN_KIND,
+
+    /** The source has no timestamp for this row: time-based checks, interpolation and speed are not available. */
+    NO_TIMESTAMP,
+
+    /** hops unknown, attributed to the direct link only because the session declares it (user-provided). */
+    DIRECT_BY_DECLARATION,
 }
 
 /**
@@ -91,7 +97,8 @@ data class RFMeasurement(
     val segmentId: Int,
     val sourceLine: Long,
     val recordIndex: Long,
-    val timestampMs: Long,
+    /** Null when the source carries no time (KML export); ordering then follows [recordIndex]. */
+    val timestampMs: Long?,
     val kind: RowKind,
     val rawKind: String,
     val seq: Long?,
@@ -122,7 +129,7 @@ data class RFMeasurement(
     val observationConfidence: Double,
     val timestampInferred: Boolean,
     val positionInferred: Boolean,
-    /** RECEIVED ∧ hops == 0 ∧ rssi known ∧ transmitter position known ∧ not QC-rejected. */
+    /** RECEIVED ∧ direct candidate (hops 0, or declared) ∧ rssi known ∧ tx position known ∧ not QC-rejected. */
     val calibrationEligible: Boolean,
     val qcFlags: Set<QcFlag> = emptySet(),
     val qcWeight: Double = 1.0,

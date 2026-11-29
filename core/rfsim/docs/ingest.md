@@ -29,6 +29,24 @@ Header `time_millis,kind,seq,latitude,longitude,accuracy_m,location_source,rssi,
 | hops | hop_start − hop_limit; null when hop_start == 0 (old firmware) and for MISSED | — |
 | distance_m | spherical haversine (R = 6 371 km) to the target's last node-DB position, 0.1 m | m |
 
+## KML input (`RangeTestKml`)
+
+The app's KML export (`RangeTestExport.writeKml`) is also readable: first Point placemark = target (transmitter,
+its node-DB position at export time → transmitter position, MEASURED, origin `kml-target`), `Route` LineString =
+TRACK fixes in order, then one placemark per beacon in recording order (`seq N snr X rssi Y hops Z` /
+`missed seq N`). The export has **no timestamps, accuracy, location source or distance**: `timeMillis` /
+`timestampMs` stay null (never 0, never derived from an assumed speed), `timestampInferred` is false, every row gets
+`NO_TIMESTAMP`, ordering follows the placemark order (`recordIndex`, `placemark_order`). Sequence-based results
+(PDR, seq checks, segmentation by seq reset, distances, route length) still work; duration, speeds, interpolation,
+out-of-order and time bins report not available (null / empty).
+
+## Direct-link declaration
+
+`MeasurementSession.directLinkDeclaration` (USER_PROVIDED, off by default) records a user's statement that every
+reception was direct (single sender, nothing could relay, hop limit 0). RECEIVED rows with unknown hops then become
+DIRECT_CANDIDATE with the declaration's confidence (default 0.5) and flag `DIRECT_BY_DECLARATION`; an explicit
+hops > 0 stays relayed. A direct-link PDR is then reported, labelled as resting on that assumption.
+
 ## Parser
 
 RFC 4180 (quoted fields, `""` escapes, line breaks inside quotes), LF or CRLF, optional UTF-8 BOM, columns by name
