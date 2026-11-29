@@ -38,7 +38,7 @@ data class Interpolation(val status: InterpolationStatus, val position: LatLon?,
  */
 class TrackInterpolator(fixes: List<TimedFix>) {
     private val fixes = fixes.sortedBy { it.timeMs }
-    private val times = LongArray(this.fixes.size) { this.fixes[it].timeMs }
+    private val times: List<Long> = this.fixes.map { it.timeMs }
 
     fun at(timeMs: Long, maxGapMs: Long): Interpolation {
         val i = times.binarySearch(timeMs)

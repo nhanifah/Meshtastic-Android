@@ -103,7 +103,14 @@ data class SessionStatistics(
                 directCandidates = received.count { it.linkAttribution == LinkAttribution.DIRECT_CANDIDATE },
                 relayedCandidates = received.count { it.linkAttribution == LinkAttribution.RELAYED_CANDIDATE },
                 hopsUnknownReceived = received.count { it.hops == null },
-                receivedHops = received.mapNotNull { it.hops }.groupingBy { it }.eachCount().toSortedMap(),
+                receivedHops =
+                received
+                    .mapNotNull { it.hops }
+                    .groupingBy { it }
+                    .eachCount()
+                    .entries
+                    .sortedBy { it.key }
+                    .associate { it.key to it.value },
                 rssiDbm = SummaryStats.of(received.mapNotNull { it.rssiDbm }),
                 snrDb = SummaryStats.of(received.mapNotNull { it.snrDb }),
                 reportedDistanceM = SummaryStats.of(packets.mapNotNull { it.reportedDistanceM }),
@@ -154,7 +161,8 @@ data class SessionStatistics(
         private fun series(packets: List<RFMeasurement>, binM: Double): List<DistanceSeriesPoint> = packets
             .mapNotNull { m -> m.bestDistanceM?.let { floor(it / binM) to m } }
             .groupBy({ it.first }, { it.second })
-            .toSortedMap()
+            .entries
+            .sortedBy { it.key }
             .map { (i, rows) ->
                 val got = rows.filter { it.kind == RowKind.RECEIVED }
                 val rssi = got.mapNotNull { it.rssiDbm }.sorted()

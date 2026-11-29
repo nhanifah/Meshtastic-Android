@@ -73,7 +73,7 @@ object PdrCalculator {
             val received = same.firstOrNull { it.kind == RowKind.RECEIVED }
             SeqOutcome(sessionId, segmentId, seq, received != null, received ?: same.first())
         }
-        val wanted: Iterable<Long> = log?.sentSeqs?.toSortedSet() ?: (bySeq.keys.min()..bySeq.keys.max())
+        val wanted: Iterable<Long> = log?.sentSeqs?.distinct()?.sorted() ?: (bySeq.keys.min()..bySeq.keys.max())
         val outcomes = wanted.map { observed[it] ?: SeqOutcome(sessionId, segmentId, it, false, null) }
         val logSet = log?.sentSeqs?.toSet()
         val segment =

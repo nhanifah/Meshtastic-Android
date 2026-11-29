@@ -122,7 +122,7 @@ object SessionSegmenter {
         measurements: List<RFMeasurement>,
         config: SegmentationConfig = SegmentationConfig(),
     ): List<SegmentInfo> {
-        val bySegment = measurements.groupBy { it.segmentId }.toSortedMap()
+        val bySegment = measurements.groupBy { it.segmentId }.entries.sortedBy { it.key }
         return bySegment.map { (id, ms) ->
             val seqs = ms.filter { it.kind.isPacketEvent }.mapNotNull { it.seqUnwrapped }
             val times = ms.mapNotNull { it.timestampMs }
