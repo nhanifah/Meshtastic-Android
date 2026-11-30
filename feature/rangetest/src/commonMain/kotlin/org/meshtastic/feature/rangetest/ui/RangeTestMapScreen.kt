@@ -167,6 +167,8 @@ fun RangeTestMapScreen(viewModel: RangeTestMapViewModel, onNavigateUp: () -> Uni
                     onCancelPrediction = viewModel::cancelPrediction,
                     onPredictionLayer = viewModel::setPredictionLayer,
                     onCloseInspection = viewModel::clearInspection,
+                    onUseOsm = viewModel::setPredictionUseOsm,
+                    onTraceBuildings = viewModel::setPredictionParametricBuildings,
                 )
             }
         val panel: @Composable (Modifier) -> Unit = { panelModifier -> MapPanel(state, units, actions, panelModifier) }
@@ -197,6 +199,8 @@ private class MapPanelActions(
     val onCancelPrediction: () -> Unit,
     val onPredictionLayer: (PredictionLayer) -> Unit,
     val onCloseInspection: () -> Unit,
+    val onUseOsm: (Boolean) -> Unit,
+    val onTraceBuildings: (Boolean) -> Unit,
 )
 
 @Composable
@@ -231,6 +235,8 @@ private fun MapPanel(
                     onCancel = actions.onCancelPrediction,
                     onLayer = actions.onPredictionLayer,
                     onCloseInspection = actions.onCloseInspection,
+                    onUseOsm = actions.onUseOsm,
+                    onTraceBuildings = actions.onTraceBuildings,
                 )
         }
         HorizontalDivider()

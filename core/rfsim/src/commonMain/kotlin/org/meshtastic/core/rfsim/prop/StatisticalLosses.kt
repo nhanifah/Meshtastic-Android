@@ -141,6 +141,23 @@ object P2108 {
         EnvironmentType.UNKNOWN -> null
     }
 
+    /**
+     * The §3.1 urban height-gain model with a local representative clutter height [clutterHeightM] (null = open ground,
+     * no allowance) and street width [streetWidthM], e.g. from [org.meshtastic.core.rfsim.model.UrbanMorphology].
+     */
+    fun terminalLossDb(
+        heightAglM: Double,
+        frequencyGHz: Double,
+        clutterHeightM: Double?,
+        streetWidthM: Double,
+    ): Double {
+        val r = clutterHeightM
+        if (r == null || heightAglM >= r) return 0.0
+        val hdif = r - heightAglM.coerceAtLeast(0.1)
+        val thetaDeg = atan(hdif / streetWidthM) * 180.0 / kotlin.math.PI
+        return P526.knifeEdgeDb(0.342 * sqrt(frequencyGHz) * sqrt(hdif * thetaDeg)) - 6.03
+    }
+
     fun terminalLossDb(heightAglM: Double, frequencyGHz: Double, env: EnvironmentType): Double {
         val r = clutterHeightM(env)
         val h = heightAglM.coerceAtLeast(0.1)

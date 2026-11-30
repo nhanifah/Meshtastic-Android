@@ -68,7 +68,7 @@ class BridgeReport(
     val comparison: ComparisonReport,
     /** Calibrated hybrid vs each uncalibrated physics model. */
     val verdicts: List<ImprovementVerdict>,
-    /** Calibrated hybrid vs its own physics (balanced, reflections + diffraction). */
+    /** Calibrated hybrid vs its own physics (the bridge's [CalibrationBridge.primary] variant). */
     val primary: ImprovementVerdict,
 ) {
     val improvementClaimed: Boolean
@@ -104,17 +104,27 @@ class CalibrationBridge(
     val kriging: KrigingConfig? = KrigingConfig(),
     val bounds: PhysicalBoundConfig? = PhysicalBoundConfig(),
     val excludeImplausible: Boolean = true,
+    /** The physics the calibration is fitted on (and each sample's physics): [TERRAIN], [BUILDINGS] or [BALANCED]. */
+    val primary: String = BALANCED,
+    /** The physics variants computed and scored; must contain [primary]. Fewer variants, fewer traces per sample. */
+    val models: List<String> = listOf(TERRAIN, BUILDINGS, BALANCED),
 ) {
+    init {
+        require(primary in models && models.all { it in PHYSICS }) { "primary $primary must be one of $models" }
+    }
+
     private val boundCheck = bounds?.let { PhysicalBoundCheck(config, it) }
 
     private val balanced = config.copy(mode = SimulationMode.BALANCED, reflectionOrder = 1)
     private val variants =
         listOf(
-            TERRAIN to PointPredictor(scene, balanced.copy(mode = SimulationMode.FAST, reflectionOrder = 0)),
-            BUILDINGS to PointPredictor(scene, balanced.copy(reflectionOrder = 0)),
-            BALANCED to PointPredictor(scene, balanced),
+            TERRAIN to { PointPredictor(scene, balanced.copy(mode = SimulationMode.FAST, reflectionOrder = 0)) },
+            BUILDINGS to { PointPredictor(scene, balanced.copy(reflectionOrder = 0)) },
+            BALANCED to { PointPredictor(scene, balanced) },
         )
-    private val main = variants.last().second
+            .filter { it.first in models }
+            .map { (name, make) -> name to make() }
+    private val main = variants.first { it.first == primary }.second
     private val evaluator = main.evaluator
     private val rxPattern = AntennaPattern.of(config.receiver.antenna)
 
@@ -130,7 +140,7 @@ class CalibrationBridge(
     private fun sample(o: Observation): CalibrationSample? {
         val h = o.receiverHeightAglM ?: config.receiver.heightAglM
         val physics = variants.map { (name, p) -> name to p.physics(o.position, h) }
-        val s = physics.last().second ?: return null
+        val s = physics.first { it.first == primary }.second ?: return null
         val features = HashMap<String, Double>()
         for ((name, ps) in physics) {
             ps?.let { put(features, name, evaluator.physicsRssiDbm(it)) }
@@ -163,16 +173,16 @@ class CalibrationBridge(
         blockSizeM: Double = DEFAULT_BLOCK_M,
         folds: Int = DEFAULT_FOLDS,
     ): BridgeReport {
+        val baselines = listOf(FSPL) + models
         val predictors =
-            listOf(FSPL, TERRAIN, BUILDINGS, BALANCED).map { FeaturePredictor(it, rssiKey(it), sinrKey(it)) } +
+            baselines.map { FeaturePredictor(it, rssiKey(it), sinrKey(it)) } +
                 CalibratedHybridPredictor(HYBRID, terms, kriging = kriging)
         val scheme = FoldScheme.SpatialBlock(blockSizeM, folds, config.seed)
         val report = ModelComparison.run(samples, predictors, scheme)
-        val verdicts =
-            listOf(FSPL, TERRAIN, BUILDINGS, BALANCED).map {
-                ModelComparison.verdict(report, samples, it, HYBRID, blockSizeM = blockSizeM, seed = config.seed)
-            }
-        return BridgeReport(samples, report, verdicts, verdicts.last())
+        val verdicts = baselines.map {
+            ModelComparison.verdict(report, samples, it, HYBRID, blockSizeM = blockSizeM, seed = config.seed)
+        }
+        return BridgeReport(samples, report, verdicts, verdicts.first { it.baseline == primary })
     }
 
     /**
@@ -195,7 +205,7 @@ class CalibrationBridge(
                 directReception = ReceptionModel.fitSigmoid(shifted, SampleScope.DIRECT_LINK),
                 networkReception = ReceptionModel.fitSigmoid(shifted, SampleScope.NETWORK),
                 variogram = krig?.variogram,
-                notes = listOf("fitted by ${Engine.VERSION} CalibrationBridge on ${config.mode} physics"),
+                notes = listOf("fitted by ${Engine.VERSION} CalibrationBridge on $primary physics"),
             )
         return EngineCalibration(model, krig)
     }
@@ -232,6 +242,8 @@ class CalibrationBridge(
 
         /** Feature: 1 when the RSSI is above the free-space upper bound ([PhysicalBoundFlag]), else 0. */
         const val IMPLAUSIBLE_ABOVE_FREE_SPACE = "qc:implausibleAboveFreeSpace"
+
+        private val PHYSICS = setOf(TERRAIN, BUILDINGS, BALANCED)
 
         fun rssiKey(model: String) = "rssi:$model"
 

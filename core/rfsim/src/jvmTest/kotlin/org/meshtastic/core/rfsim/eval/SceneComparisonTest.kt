@@ -27,7 +27,7 @@ import org.meshtastic.core.rfsim.calib.KrigingConfig
 import org.meshtastic.core.rfsim.calib.ModelComparison
 import org.meshtastic.core.rfsim.calib.ModelReport
 import org.meshtastic.core.rfsim.engine.CalibrationBridge
-import org.meshtastic.core.rfsim.geo.LatLon
+import org.meshtastic.core.rfsim.engine.SimulationConfig
 import org.meshtastic.core.rfsim.geodata.DatasetResult
 import org.meshtastic.core.rfsim.geodata.SceneSnapshot
 import org.meshtastic.core.rfsim.model.FlatTerrain
@@ -47,6 +47,8 @@ import kotlin.test.assertEquals
  * * `terrain+buildings`: bare earth plus OSM buildings and vegetation (the full scene);
  * * `fast-clutter-dsm` / `fast-clutter-bare`: FAST physics (delta-Bullington + the P.2108 clutter statistic, no
  *   buildings traced) on the DSM and on the bare earth.
+ * * `fast-parametric-rN`: FAST on the bare earth, each terminal's P.2108 clutter height R and street width ws taken
+ *   from the OSM buildings within N m (height and plan-area statistics; the buildings are never traced).
  *
  * Each is scored uncalibrated (`:physics`) and calibrated (`:hybrid`, robust terms + kriging) on held-out folds only.
  * Verdicts are block-bootstrap (500 m) paired differences of absolute RSSI error; IMPROVED/WORSE only when the 95 % CI
@@ -90,7 +92,10 @@ class SceneComparisonTest {
         out.append("# Scene comparison: terrain vs buildings vs both\n\n")
         out.append("TX azimuth ${"%.1f".format(azimuth)}°, ${obs.size} observations, flat ground ")
         out.append("${EvalConfig.TX_GROUND_M} m, ${fullScene.buildings.size} buildings.\n\n")
-        val samples = scenes.mapValues { (name, scene) -> samples(name, scene, tx, azimuth, obs) }
+        val samples = scenes.mapValues { (name, scene) ->
+            val cfg = EvalConfig.config(tx, azimuth)
+            samples(name, scene, cfg, EvalConfig.bridge(scene, cfg), obs)
+        }
         if (samples.values.any { it == null }) return println("PENDING: sample time box reached; re-run")
         val common = samples.values.map { s -> s!!.map { it.id }.toSet() }.reduce { a, b -> a intersect b }
         val byScene = samples.mapValues { (_, s) -> s!!.filter { it.id in common }.sortedBy { it.id } }
@@ -101,7 +106,30 @@ class SceneComparisonTest {
             val i = s.features[CalibrationBridge.sinrKey(CalibrationBridge.TERRAIN)]
             s.copy(physicsRssiDbm = r, physicsSinrDb = i)
         }
-        val all = byScene + ("fast-clutter-dsm" to fast("terrain-dsm")) + ("fast-clutter-bare" to fast("terrain-bare"))
+        // Parametric buildings: FAST on the bare earth with each terminal's P.2108 clutter height and street width
+        // taken
+        // from the OSM buildings' height and plan-area statistics (radius 150 m pre-specified; 75/300 m sensitivity).
+        val parametric =
+            listOf(150.0, 75.0, 300.0).associate { r ->
+                val cfg = EvalConfig.config(tx, azimuth).copy(clutterFromBuildings = true, clutterRadiusM = r)
+                val bridge =
+                    CalibrationBridge(
+                        fullScene,
+                        cfg,
+                        EvalConfig.terms(),
+                        primary = CalibrationBridge.TERRAIN,
+                        models = listOf(CalibrationBridge.TERRAIN),
+                    )
+                val got =
+                    samples("fast-parametric-r${r.toInt()}", fullScene, cfg, bridge, obs)
+                        ?: return println("PENDING: sample time box reached; re-run")
+                "fast-parametric-r${r.toInt()}" to got.filter { it.id in common }.sortedBy { it.id }
+            }
+        val all =
+            byScene +
+                ("fast-clutter-dsm" to fast("terrain-dsm")) +
+                ("fast-clutter-bare" to fast("terrain-bare")) +
+                parametric
         out.append(
             "Common samples: ${common.size}, with RSSI ${all.values.first().count { it.measuredRssiDbm != null }}\n\n",
         )
@@ -114,14 +142,13 @@ class SceneComparisonTest {
     private fun samples(
         name: String,
         scene: Scene,
-        tx: LatLon,
-        azimuth: Double,
+        cfg: SimulationConfig,
+        bridge: CalibrationBridge,
         obs: List<org.meshtastic.core.rfsim.engine.Observation>,
     ): List<CalibrationSample>? {
-        val cfg = EvalConfig.config(tx, azimuth)
         val snapshot =
             SceneSnapshot.of(
-                tx,
+                cfg.transmitter.position,
                 scene.datasets,
                 scene.buildings.map { it.source },
                 scene.vegetation.map { it.source },
@@ -130,7 +157,7 @@ class SceneComparisonTest {
                 false,
             )
         val t0 = System.nanoTime()
-        val state = cache.fill(cache.key(snapshot, cfg, obs), EvalConfig.bridge(scene, cfg), obs, deadline)
+        val state = cache.fill(cache.key(snapshot, cfg, obs), bridge, obs, deadline)
         out.append("- $name: ${state.samples.size} samples, ${state.dropped.size} dropped, ")
         out.append("${(System.nanoTime() - t0) / NS_PER_MS} ms this run\n")
         return state.samples.takeIf { state.samples.size + state.dropped.size == obs.size }
@@ -147,7 +174,7 @@ class SceneComparisonTest {
                         CalibrationBridge.rssiKey(CalibrationBridge.BALANCED),
                         CalibrationBridge.sinrKey(CalibrationBridge.BALANCED),
                     )
-                        .takeUnless { name.startsWith("fast-clutter") }
+                        .takeUnless { name.startsWith("fast-") }
                         ?: FeaturePredictor(
                             "$name:physics",
                             CalibrationBridge.rssiKey(CalibrationBridge.TERRAIN),

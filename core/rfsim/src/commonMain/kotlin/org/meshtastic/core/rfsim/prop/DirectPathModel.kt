@@ -23,6 +23,7 @@ import org.meshtastic.core.rfsim.geo.BuildingCrossing
 import org.meshtastic.core.rfsim.geo.Polygons
 import org.meshtastic.core.rfsim.geo.RayPoint
 import org.meshtastic.core.rfsim.geo.SceneRay
+import org.meshtastic.core.rfsim.geo.Vec2
 import org.meshtastic.core.rfsim.geo.Wgs84
 import org.meshtastic.core.rfsim.geo.normalizeDeg
 import org.meshtastic.core.rfsim.model.LocalBuilding
@@ -230,9 +231,15 @@ class DirectPathModel(val scene: Scene, val config: DirectPathConfig = DirectPat
         val fGHz = p.ctx.frequencyMHz / 1000.0
         val terrain = deltaBullington(prof, prof.terrainM, p.ctx)
         val env = config.fastClutterEnvironment
-        val clutter = P2108.terminalLossDb(tx.heightAglM, fGHz, env) + P2108.terminalLossDb(rx.heightAglM, fGHz, env)
+        val morph = scene.morphology.takeIf { config.fastClutterFromBuildings }
+        fun terminal(h: Double, xy: Vec2): Double = morph?.at(xy, config.clutterRadiusM)?.let {
+            P2108.terminalLossDb(h, fGHz, it.clutterHeightM, it.streetWidthM)
+        } ?: P2108.terminalLossDb(h, fGHz, env)
+        val clutter = terminal(tx.heightAglM, p.ctx.a.xy) + terminal(rx.heightAglM, p.ctx.b.xy)
         val warnings = baseWarnings(prof)
-        if (P2108.clutterHeightM(env) == null) warnings += "fast mode: environment unknown, no clutter allowance"
+        if (morph == null && P2108.clutterHeightM(env) == null) {
+            warnings += "fast mode: environment unknown, no clutter allowance"
+        }
         val type = if (terrain.actual.lineOfSight) PathType.DIRECT_LOS else PathType.DIRECT_OBSTRUCTED_TERRAIN
         val path = PathAssembler(p.ctx).statistical(type, terrain.lossDb + clutter, CONFIDENCE_FAST)
         val losses = MechanismLosses(path.freeSpaceLossDb, terrain, null, null, null, null, null, 0.0, 0.0, clutter)

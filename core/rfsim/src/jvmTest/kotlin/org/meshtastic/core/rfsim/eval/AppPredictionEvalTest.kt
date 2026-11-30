@@ -20,10 +20,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Timeout
-import org.meshtastic.core.rfsim.engine.RasterLayer
 import org.meshtastic.core.rfsim.engine.SessionPrediction
 import org.meshtastic.core.rfsim.engine.SessionPredictionEvent
+import org.meshtastic.core.rfsim.engine.SimulationMode
+import org.meshtastic.core.rfsim.geodata.BuildingHeightEstimator
 import org.meshtastic.core.rfsim.geodata.DatasetResult
+import org.meshtastic.core.rfsim.geodata.OverpassParser
+import org.meshtastic.core.rfsim.model.EnvironmentType
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -32,52 +35,60 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
- * The app's prediction layers ([SessionPrediction], terrain only, no buildings) on each real session separately,
- * exactly as the range-test map computes them: what calibration the app would apply and its held-out accuracy. PENDING
- * when the git-ignored fixtures or the cached terrain are absent.
+ * The app's prediction layers ([SessionPrediction]) on each real session separately, for each app setting (OSM off, OSM
+ * bare earth, OSM with parametric building clutter), exactly as the range-test map computes them: the calibration the
+ * app would apply and its held-out accuracy. PENDING when the git-ignored fixtures or the cached terrain are absent.
  */
 class AppPredictionEvalTest {
     @Test
-    @Timeout(value = 10, unit = TimeUnit.MINUTES)
+    @Timeout(value = 14, unit = TimeUnit.MINUTES)
     fun appPipelineOnRealSessions() = runBlocking {
-        val report = StringBuilder("# App prediction layers (terrain only) on the real sessions\n\n")
+        val report = StringBuilder("# App prediction layers on the real sessions\n\n")
         val fetcher = GeoFetcher()
-        for (name in EvalSessions.CALIBRATION + EvalSessions.YAGI) {
-            val s =
-                EvalSessions.load(name)
-                    ?: run {
-                        println("PENDING: fixture $name not in workspace")
-                        return@runBlocking
-                    }
-            val tx = requireNotNull(s.session.transmitter.position)
-            val box = EvalSessions.bbox(listOf(s), tx, marginM = 2_000.0)
-            val failures = mutableListOf<String>()
-            val (terrain, tiles, _) = EvalSceneBuilder.terrain(box, fetcher, failures)
-            val loaded =
-                terrain as? DatasetResult.Loaded
-                    ?: run {
-                        println("PENDING: terrain unavailable ($failures)")
-                        return@runBlocking
-                    }
-            val scene = SessionPrediction.scene(tx, loaded.value, loaded.info).scene
-            val t0 = System.nanoTime()
-            val last = SessionPrediction.run(scene, s.measurements, s.session, Dispatchers.Default, 0L).last()
-            val ms = (System.nanoTime() - t0) / 1_000_000
-            val r = assertIs<SessionPredictionEvent.Done>(last).result
-            val held = r.residuals.mapNotNull { res -> res.heldOutRssiDbm?.let { res.measuredRssiDbm - it } }
-            val inSample = r.residuals.map { it.residualDb }
-            report.append("## $name\n\n")
-            report.append("- terrain tiles $tiles, radius ${r.setup.config.radiusM.toInt()} m, ")
-            report.append("cells ${r.coverage.raster.computedCells(RasterLayer.MEDIAN_RSSI_DBM)}, ")
-            report.append("samples ${r.coverage.stats.samples}, wall $ms ms\n")
-            report.append("- calibration applied: ${r.calibrationApplied} (verdict ${r.verdict}; ")
-            report.append("${r.calibrationSkipReason ?: "—"})\n")
-            report.append("- residuals n=${r.residuals.size}; in-sample MAE ${f(inSample.map(::abs).average())} ")
-            report.append("bias ${f(inSample.average())}; held-out MAE ${f(held.map(::abs).average())} ")
-            report.append("bias ${f(held.average())} (n=${held.size})\n")
-            r.scores.forEach { report.append("- CV ${it.model}: MAE ${f(it.rssi.maeDb)} n=${it.rssi.n}\n") }
-            report.append("- inferred: ${r.setup.inferred}\n- assumptions: ${r.setup.assumptions}\n\n")
-            assertTrue(r.coverage.raster.computedCells() > 0)
+        val all = (EvalSessions.CALIBRATION + EvalSessions.YAGI).map { EvalSessions.load(it) }
+        if (all.any { it == null }) return@runBlocking println("PENDING: fixtures not in workspace")
+        val sessions = all.filterNotNull()
+        val tx = requireNotNull(sessions.first().session.transmitter.position)
+        // One box for every session (the main evaluation's, so the cached Overpass answer is reused).
+        val box = EvalSessions.bbox(sessions.filter { it.name in EvalSessions.CALIBRATION }, tx)
+        val failures = mutableListOf<String>()
+        val (terrain, tiles, _) = EvalSceneBuilder.terrain(box, fetcher, failures)
+        val loaded = terrain as? DatasetResult.Loaded ?: return@runBlocking println("PENDING: terrain ($failures)")
+        val osmFetch = fetcher.overpass(box) as? Fetched.Ok ?: return@runBlocking println("PENDING: no OSM")
+        val osm =
+            OverpassParser(BuildingHeightEstimator(EnvironmentType.DENSE_URBAN), osmFetch.entry.retrievedAtMs)
+                .parse(osmFetch.bytes.decodeToString())
+        val variants =
+            listOf(
+                Triple("no OSM (DSM terrain)", null, false),
+                Triple("OSM bare earth", osm, false),
+                Triple("OSM bare earth + parametric buildings", osm, true),
+            )
+        report.append("terrain tiles $tiles, OSM buildings ${osm.buildings.size}\n\n")
+        report.append("| session | app setting | calibration | verdict | held-out MAE | bias | n | wall ms |\n")
+        report.append("|---|---|---|---|---|---|---|---|\n")
+        for ((label, o, parametric) in variants) {
+            val scene = SessionPrediction.scene(tx, loaded.value, loaded.info, o).scene
+            for (s in sessions) {
+                val t0 = System.nanoTime()
+                val last =
+                    SessionPrediction.run(
+                        scene,
+                        s.measurements,
+                        s.session,
+                        Dispatchers.Default,
+                        0L,
+                        SimulationMode.FAST,
+                        parametric,
+                    )
+                        .last()
+                val ms = (System.nanoTime() - t0) / 1_000_000
+                val r = assertIs<SessionPredictionEvent.Done>(last).result
+                val held = r.residuals.mapNotNull { res -> res.heldOutRssiDbm?.let { res.measuredRssiDbm - it } }
+                report.append("| ${s.name.substringAfter('-')} | $label | ${r.calibrationApplied} | ${r.verdict} | ")
+                report.append("${f(held.map(::abs).average())} | ${f(held.average())} | ${held.size} | $ms |\n")
+                assertTrue(r.coverage.raster.computedCells() > 0)
+            }
         }
         File(EvalPaths.OUT).mkdirs()
         File(EvalPaths.OUT, "app_prediction.md").writeText(report.toString())

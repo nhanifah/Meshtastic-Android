@@ -21,6 +21,7 @@ import org.meshtastic.core.rfsim.antenna.Polarization
 import org.meshtastic.core.rfsim.geo.SceneRay
 import org.meshtastic.core.rfsim.model.EnvironmentType
 import org.meshtastic.core.rfsim.model.PropagationPath
+import org.meshtastic.core.rfsim.model.UrbanMorphology
 
 /**
  * Settings of [DirectPathModel]. Every default is a documented assumption: [polarization] VERTICAL (Meshtastic
@@ -47,6 +48,13 @@ data class DirectPathConfig(
     val fastClutterEnvironment: EnvironmentType = EnvironmentType.UNKNOWN,
     /** Where the receiver is: AUTO infers indoor from the footprint containing it, OUTDOOR is a user declaration. */
     val rxPlacement: TerminalPlacement = TerminalPlacement.AUTO,
+    /**
+     * Fast mode: take each terminal's P.2108 clutter height and street width from the scene's buildings
+     * ([org.meshtastic.core.rfsim.model.Scene.morphology], within [clutterRadiusM]) instead of the environment's table
+     * values. Without buildings in the scene the table values stay.
+     */
+    val fastClutterFromBuildings: Boolean = false,
+    val clutterRadiusM: Double = UrbanMorphology.DEFAULT_RADIUS_M,
 ) {
     val vertical: Boolean
         get() = polarization != Polarization.HORIZONTAL

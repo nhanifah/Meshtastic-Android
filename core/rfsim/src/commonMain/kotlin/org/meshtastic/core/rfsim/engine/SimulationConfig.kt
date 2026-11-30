@@ -28,6 +28,7 @@ import org.meshtastic.core.rfsim.lora.LoraPresets
 import org.meshtastic.core.rfsim.lora.ReceptionModel
 import org.meshtastic.core.rfsim.model.EnvironmentType
 import org.meshtastic.core.rfsim.model.Sourced
+import org.meshtastic.core.rfsim.model.UrbanMorphology
 import org.meshtastic.core.rfsim.prop.TerminalPlacement
 
 /**
@@ -148,6 +149,13 @@ data class SimulationConfig(
     val refinementLevels: Int = 2,
     val budget: ResourceBudget = ResourceBudget(),
     val monteCarloSamples: Int = 2_000,
+    /**
+     * FAST only: the P.2108 terminal clutter height and street width at each end come from the scene's buildings (their
+     * height and plan-area statistics within [clutterRadiusM]), not from the [environment]'s table values. The
+     * buildings are never traced. No effect without buildings in the scene.
+     */
+    val clutterFromBuildings: Boolean = false,
+    val clutterRadiusM: Double = UrbanMorphology.DEFAULT_RADIUS_M,
 ) {
     init {
         require(radiusM > 0) { "radius must be > 0" }

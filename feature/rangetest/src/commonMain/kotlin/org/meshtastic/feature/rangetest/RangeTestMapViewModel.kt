@@ -46,6 +46,7 @@ import org.meshtastic.core.ui.viewmodel.safeLaunch
 import org.meshtastic.core.ui.viewmodel.stateInWhileSubscribed
 import org.meshtastic.feature.rangetest.importer.RangeTestImportRepository
 import org.meshtastic.feature.rangetest.prediction.PredictionLayer
+import org.meshtastic.feature.rangetest.prediction.PredictionOsm
 import org.meshtastic.feature.rangetest.prediction.PredictionTerrain
 import org.meshtastic.feature.rangetest.prediction.PredictionUiState
 import org.meshtastic.feature.rangetest.prediction.SessionPredictionController
@@ -97,6 +98,7 @@ class RangeTestMapViewModel(
     localeUnitsProvider: LocaleUnitsProvider,
     dispatchers: CoroutineDispatchers,
     predictionTerrain: PredictionTerrain,
+    predictionOsm: PredictionOsm,
 ) : ViewModel() {
 
     private val prediction =
@@ -106,6 +108,7 @@ class RangeTestMapViewModel(
             dao = rangeTestDao,
             repository = importRepository,
             terrain = predictionTerrain,
+            osm = predictionOsm,
             dispatchers = dispatchers,
             now = { nowMillis },
         )
@@ -204,6 +207,11 @@ class RangeTestMapViewModel(
     fun cancelPrediction() = prediction.cancel()
 
     fun setPredictionLayer(layer: PredictionLayer) = prediction.setLayer(layer)
+
+    /** Switching OSM on is the user's consent to one Overpass request with a box around the transmitter. */
+    fun setPredictionUseOsm(use: Boolean) = prediction.setUseOsm(use)
+
+    fun setPredictionParametricBuildings(on: Boolean) = prediction.setParametricBuildings(on)
 
     /** Map taps inspect the prediction at that point, in the prediction view only. */
     fun onMapTap(at: RangeTestLatLng) {

@@ -121,6 +121,8 @@ internal class LinkTracer(val scene: Scene, val config: SimulationConfig) {
                 fastMode = !mode.buildingsTraced,
                 fastClutterEnvironment = config.environment,
                 rxPlacement = config.receiver.placement,
+                fastClutterFromBuildings = config.clutterFromBuildings,
+                clutterRadiusM = config.clutterRadiusM,
             ),
         )
     private val reflector =

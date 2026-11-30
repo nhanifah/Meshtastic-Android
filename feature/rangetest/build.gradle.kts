@@ -46,6 +46,8 @@ kotlin {
 
             implementation(libs.meshtastic.protobufs)
             implementation(libs.okio)
+            // Overpass (OSM buildings) for the prediction layers, through the app's shared HttpClient.
+            implementation(libs.ktor.client.core)
         }
 
         commonTest.dependencies {

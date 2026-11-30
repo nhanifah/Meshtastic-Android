@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -38,6 +39,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -64,6 +67,7 @@ import org.meshtastic.core.resources.range_test_path_direct_terrain
 import org.meshtastic.core.resources.range_test_path_penetration
 import org.meshtastic.core.resources.range_test_path_reflected
 import org.meshtastic.core.resources.range_test_path_scattered
+import org.meshtastic.core.resources.range_test_prediction_assembling
 import org.meshtastic.core.resources.range_test_prediction_assumptions
 import org.meshtastic.core.resources.range_test_prediction_budget
 import org.meshtastic.core.resources.range_test_prediction_calibrated
@@ -74,6 +78,7 @@ import org.meshtastic.core.resources.range_test_prediction_coverage_progress
 import org.meshtastic.core.resources.range_test_prediction_failed_error
 import org.meshtastic.core.resources.range_test_prediction_failed_no_source
 import org.meshtastic.core.resources.range_test_prediction_failed_no_tx
+import org.meshtastic.core.resources.range_test_prediction_failed_osm
 import org.meshtastic.core.resources.range_test_prediction_failed_outside
 import org.meshtastic.core.resources.range_test_prediction_failed_terrain
 import org.meshtastic.core.resources.range_test_prediction_heldout
@@ -98,26 +103,41 @@ import org.meshtastic.core.resources.range_test_prediction_layer_residual
 import org.meshtastic.core.resources.range_test_prediction_layer_snr
 import org.meshtastic.core.resources.range_test_prediction_layer_uncertainty
 import org.meshtastic.core.resources.range_test_prediction_los
+import org.meshtastic.core.resources.range_test_prediction_model_balanced
+import org.meshtastic.core.resources.range_test_prediction_model_fast
+import org.meshtastic.core.resources.range_test_prediction_model_parametric
 import org.meshtastic.core.resources.range_test_prediction_models
 import org.meshtastic.core.resources.range_test_prediction_nlos
 import org.meshtastic.core.resources.range_test_prediction_not_proven
+import org.meshtastic.core.resources.range_test_prediction_osm_attribution
+import org.meshtastic.core.resources.range_test_prediction_osm_cached
+import org.meshtastic.core.resources.range_test_prediction_osm_downloaded
+import org.meshtastic.core.resources.range_test_prediction_osm_info
+import org.meshtastic.core.resources.range_test_prediction_osm_progress
 import org.meshtastic.core.resources.range_test_prediction_profile
 import org.meshtastic.core.resources.range_test_prediction_profile_desc
 import org.meshtastic.core.resources.range_test_prediction_pvm
 import org.meshtastic.core.resources.range_test_prediction_pvm_desc
 import org.meshtastic.core.resources.range_test_prediction_recompute
 import org.meshtastic.core.resources.range_test_prediction_setup
+import org.meshtastic.core.resources.range_test_prediction_setup_osm
 import org.meshtastic.core.resources.range_test_prediction_start
 import org.meshtastic.core.resources.range_test_prediction_tap_hint
 import org.meshtastic.core.resources.range_test_prediction_terrain_progress
 import org.meshtastic.core.resources.range_test_prediction_too_few
+import org.meshtastic.core.resources.range_test_prediction_trace_buildings
+import org.meshtastic.core.resources.range_test_prediction_trace_buildings_desc
+import org.meshtastic.core.resources.range_test_prediction_use_osm
+import org.meshtastic.core.resources.range_test_prediction_use_osm_desc
 import org.meshtastic.core.resources.range_test_prediction_warnings
+import org.meshtastic.core.rfsim.engine.SimulationMode
 import org.meshtastic.core.rfsim.model.PathType
 import org.meshtastic.feature.rangetest.analysis.ChartPoint
 import org.meshtastic.feature.rangetest.prediction.PredictionColors
 import org.meshtastic.feature.rangetest.prediction.PredictionFailure
 import org.meshtastic.feature.rangetest.prediction.PredictionInspection
 import org.meshtastic.feature.rangetest.prediction.PredictionLayer
+import org.meshtastic.feature.rangetest.prediction.PredictionOptions
 import org.meshtastic.feature.rangetest.prediction.PredictionStatus
 import org.meshtastic.feature.rangetest.prediction.PredictionSummary
 import org.meshtastic.feature.rangetest.prediction.PredictionUiState
@@ -145,8 +165,11 @@ internal fun PredictionPanel(
     onCancel: () -> Unit,
     onLayer: (PredictionLayer) -> Unit,
     onCloseInspection: () -> Unit,
+    onUseOsm: (Boolean) -> Unit,
+    onTraceBuildings: (Boolean) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (!state.status.running) OptionsBlock(state.options, onUseOsm, onTraceBuildings)
         StatusBlock(state.status, onStart, onCancel)
         val summary = state.summary
         if (state.status == PredictionStatus.Ready && summary != null) {
@@ -159,6 +182,49 @@ internal fun PredictionPanel(
             }
             SummaryCard(summary, units)
         }
+    }
+}
+
+/** The OSM consent and the building-tracing switch; they apply to the next run. */
+@Composable
+private fun OptionsBlock(options: PredictionOptions, onUseOsm: (Boolean) -> Unit, onTraceBuildings: (Boolean) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        OptionRow(
+            title = stringResource(Res.string.range_test_prediction_use_osm),
+            description = stringResource(Res.string.range_test_prediction_use_osm_desc),
+            checked = options.useOsm,
+            enabled = true,
+            onChange = onUseOsm,
+        )
+        OptionRow(
+            title = stringResource(Res.string.range_test_prediction_trace_buildings),
+            description = stringResource(Res.string.range_test_prediction_trace_buildings_desc),
+            checked = options.parametricBuildings,
+            enabled = options.useOsm,
+            onChange = onTraceBuildings,
+        )
+    }
+}
+
+@Composable
+private fun OptionRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth()
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium)
+            Text(description, style = MaterialTheme.typography.bodySmall)
+        }
+        Spacer(Modifier.width(8.dp))
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 
@@ -177,6 +243,12 @@ private fun StatusBlock(status: PredictionStatus, onStart: () -> Unit, onCancel:
                     if (status.total > 0) status.done.toFloat() / status.total else null,
                     onCancel,
                 )
+
+            PredictionStatus.Osm ->
+                Progress(stringResource(Res.string.range_test_prediction_osm_progress), null, onCancel)
+
+            PredictionStatus.Assembling ->
+                Progress(stringResource(Res.string.range_test_prediction_assembling), null, onCancel)
 
             PredictionStatus.Calibrating ->
                 Progress(stringResource(Res.string.range_test_prediction_calibrating), null, onCancel)
@@ -219,6 +291,7 @@ private fun failureText(f: PredictionFailure): StringResource = when (f) {
     PredictionFailure.NO_SOURCE -> Res.string.range_test_prediction_failed_no_source
     PredictionFailure.NO_TRANSMITTER -> Res.string.range_test_prediction_failed_no_tx
     PredictionFailure.TERRAIN_UNAVAILABLE -> Res.string.range_test_prediction_failed_terrain
+    PredictionFailure.OSM_UNAVAILABLE -> Res.string.range_test_prediction_failed_osm
     PredictionFailure.OUTSIDE_TERRAIN -> Res.string.range_test_prediction_failed_outside
     PredictionFailure.ERROR -> Res.string.range_test_prediction_failed_error
 }
@@ -272,6 +345,10 @@ private fun PredictionLegend(layer: PredictionLayer) {
     }
 }
 
+private const val BYTES_PER_MB = 1_048_576f
+
+private fun megabytes(bytes: Long): String = "${NumberFormatter.format(bytes / BYTES_PER_MB, 1)} MB"
+
 private fun db(v: Double, decimals: Int = 1): String = "${NumberFormatter.format(v.toFloat(), decimals)} dB"
 
 private fun dbm(v: Double): String = "${NumberFormatter.format(v.toFloat(), 0)} dBm"
@@ -289,6 +366,7 @@ private fun SummaryCard(s: PredictionSummary, units: MeasurementSystem) {
                     else -> stringResource(Res.string.range_test_prediction_not_proven)
                 }
             Text(headline, style = MaterialTheme.typography.bodyMedium)
+            ModelLines(s)
             s.heldOut?.let { Text(statsLine(Res.string.range_test_prediction_heldout, it, withN = true)) }
             s.inSample?.let {
                 Text(
@@ -309,7 +387,11 @@ private fun SummaryCard(s: PredictionSummary, units: MeasurementSystem) {
             }
             Text(
                 stringResource(
-                    Res.string.range_test_prediction_setup,
+                    if (s.bareEarth) {
+                        Res.string.range_test_prediction_setup_osm
+                    } else {
+                        Res.string.range_test_prediction_setup
+                    },
                     formatDistance(s.radiusM, units),
                     formatDistance(s.cellSizeM, units),
                     s.terrainTiles,
@@ -321,6 +403,39 @@ private fun SummaryCard(s: PredictionSummary, units: MeasurementSystem) {
             Notes(Res.string.range_test_prediction_inferred, s.inferred)
             Notes(Res.string.range_test_prediction_assumptions, s.assumptions)
             Notes(Res.string.range_test_prediction_warnings, s.warnings)
+        }
+    }
+}
+
+/** Which physics is drawn and, with OSM, what the scene took from it (with the ODbL attribution). */
+@Composable
+private fun ModelLines(s: PredictionSummary) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            stringResource(
+                when {
+                    s.mode != SimulationMode.FAST -> Res.string.range_test_prediction_model_balanced
+                    s.parametricBuildings -> Res.string.range_test_prediction_model_parametric
+                    else -> Res.string.range_test_prediction_model_fast
+                },
+            ),
+            style = MaterialTheme.typography.bodySmall,
+        )
+        s.osmBuildings?.let { n ->
+            val how =
+                if (s.osmFromCache == true) {
+                    stringResource(Res.string.range_test_prediction_osm_cached)
+                } else {
+                    stringResource(Res.string.range_test_prediction_osm_downloaded, megabytes(s.osmBytes ?: 0L))
+                }
+            Text(
+                stringResource(Res.string.range_test_prediction_osm_info, n, how),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Text(
+                stringResource(Res.string.range_test_prediction_osm_attribution),
+                style = MaterialTheme.typography.labelSmall,
+            )
         }
     }
 }

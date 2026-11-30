@@ -30,6 +30,7 @@ import org.meshtastic.core.rfsim.calib.VerdictOutcome
 import org.meshtastic.core.rfsim.geo.LatLon
 import org.meshtastic.core.rfsim.geodata.AssembledScene
 import org.meshtastic.core.rfsim.geodata.DatasetResult
+import org.meshtastic.core.rfsim.geodata.OverpassResult
 import org.meshtastic.core.rfsim.geodata.SceneAssembler
 import org.meshtastic.core.rfsim.geodata.SceneInputs
 import org.meshtastic.core.rfsim.ingest.MeasurementSession
@@ -96,7 +97,8 @@ sealed interface SessionPredictionEvent {
  * 1. Observations from the QC'd measurements ([IngestObservations]: TRACK rows, QC rejects and records at the
  *    transmitter's site never count; relayed RSSI never enters).
  * 2. With at least [MIN_RSSI_SAMPLES] direct RSSI samples, [CalibrationBridge.compare] scores every model by spatial-
- *    block cross-validation, and the calibration is fitted and applied only when the hybrid's verdict is IMPROVED.
+ *    block cross-validation, on the displayed mode's physics ([primaryModel]), and the calibration is fitted and
+ *    applied only when the hybrid's verdict against that physics is IMPROVED.
  * 3. The coverage raster ([CoverageSimulation]) with the displayed model, and the in-sample and held-out residual at
  *    every measured RSSI.
  */
@@ -105,20 +107,28 @@ object SessionPrediction {
     const val NO_TRANSMITTER_POSITION = "no-transmitter-position"
     const val TRANSMITTER_OUTSIDE_TERRAIN = "transmitter-outside-terrain"
 
-    /** The scene from terrain alone: no buildings or vegetation dataset is requested (a stated warning). */
-    fun scene(origin: LatLon, terrain: TerrainModel, info: DatasetInfo): AssembledScene = SceneAssembler()
-        .assemble(
-            SceneInputs(
-                origin = origin,
-                terrainPrimary = DatasetResult.Loaded(terrain, info),
-                osm = DatasetResult.NotRequested,
-                parameters = mapOf("buildings" to "not requested"),
-            ),
-        )
+    /**
+     * The scene. Without [osm] it is terrain alone (no buildings or vegetation dataset is requested, a stated warning).
+     * With [osm], a surface-model terrain is replaced by its bare-earth estimate under the footprints and canopy
+     * ([SceneAssembler]), and the buildings and vegetation are in the scene for the modes that trace them.
+     */
+    fun scene(origin: LatLon, terrain: TerrainModel, info: DatasetInfo, osm: OverpassResult? = null): AssembledScene =
+        SceneAssembler()
+            .assemble(
+                SceneInputs(
+                    origin = origin,
+                    terrainPrimary = DatasetResult.Loaded(terrain, info),
+                    osm = osm?.let { DatasetResult.Loaded(it, it.dataset) } ?: DatasetResult.NotRequested,
+                    parameters = mapOf("buildings" to if (osm == null) "not requested" else "openstreetmap"),
+                ),
+            )
 
     /** The configuration a session predicts with, before any scene exists (for the terrain area). */
-    fun setup(measurements: List<RFMeasurement>, session: MeasurementSession): SessionSetup? =
-        SessionSetups.build(session, IngestObservations.from(measurements, session), MODE, CELL_M)
+    fun setup(
+        measurements: List<RFMeasurement>,
+        session: MeasurementSession,
+        mode: SimulationMode = DEFAULT_MODE,
+    ): SessionSetup? = SessionSetups.build(session, IngestObservations.from(measurements, session), mode, cellM(mode))
 
     fun run(
         scene: Scene,
@@ -126,16 +136,23 @@ object SessionPrediction {
         session: MeasurementSession,
         dispatcher: CoroutineDispatcher,
         nowMs: Long,
+        mode: SimulationMode = DEFAULT_MODE,
+        clutterFromBuildings: Boolean = false,
     ): Flow<SessionPredictionEvent> = channelFlow {
         val observations = IngestObservations.from(measurements, session)
-        val base = SessionSetups.build(session, observations, MODE, CELL_M)
+        val base = SessionSetups.build(session, observations, mode, cellM(mode))
         if (base == null) {
             send(SessionPredictionEvent.Failed(NO_TRANSMITTER_POSITION))
             return@channelFlow
         }
         val setup =
             SessionSetup(
-                config = base.config.copy(refinementLevels = LEVELS, budget = ResourceBudget(maxCells = MAX_CELLS)),
+                config =
+                base.config.copy(
+                    refinementLevels = levels(mode),
+                    budget = ResourceBudget(maxCells = MAX_CELLS),
+                    clutterFromBuildings = clutterFromBuildings,
+                ),
                 terms = base.terms,
                 assumptions = base.assumptions,
                 inferred = base.inferred,
@@ -196,14 +213,21 @@ object SessionPrediction {
         if (rssiCount < MIN_RSSI_SAMPLES) {
             return Fit(null, null, emptyList(), "only $rssiCount direct RSSI samples (< $MIN_RSSI_SAMPLES)", emptyMap())
         }
-        val bridge = CalibrationBridge(scene, setup.config, setup.terms)
+        val primary = primaryModel(setup.config.mode)
+        val models =
+            if (setup.config.mode == SimulationMode.FAST) {
+                listOf(CalibrationBridge.TERRAIN)
+            } else {
+                listOf(CalibrationBridge.TERRAIN, CalibrationBridge.BUILDINGS, CalibrationBridge.BALANCED)
+            }
+        val bridge = CalibrationBridge(scene, setup.config, setup.terms, primary = primary, models = models)
         val samples = bridge.samples(usable)
         currentCoroutineContext().ensureActive()
         val report = bridge.compare(samples)
         currentCoroutineContext().ensureActive()
         val scores = report.comparison.models.map { ModelScore(it.name, it.pooledRssi) }
         val improved = report.improvementClaimed
-        val shown = if (improved) CalibrationBridge.HYBRID else CalibrationBridge.BALANCED
+        val shown = if (improved) CalibrationBridge.HYBRID else primary
         val heldOut =
             report.comparison
                 .model(shown)
@@ -235,11 +259,21 @@ object SessionPrediction {
     }
 
     /**
-     * BALANCED physics, the mode the calibration bridge fits on, with a 50 m finest cell (the top of its range) and
-     * three refinement levels: a 400 m coarse pass refined at the sensitivity edge and at strong gradients.
+     * FAST by default: terrain delta-Bullington plus the P.2108 clutter statistic, which on the Jakarta sessions scored
+     * as well as any calibrated model with buildings traced (`SceneComparisonTest`). BALANCED traces buildings and
+     * first-order reflections. Finest cells: 100 m (FAST, two refinement levels, a 400 m coarse pass) and 50 m
+     * (BALANCED, the top of its range, three levels); refined at the sensitivity edge and at strong gradients.
      */
-    private val MODE = SimulationMode.BALANCED
-    private const val CELL_M = 50.0
-    private const val LEVELS = 3
+    val DEFAULT_MODE = SimulationMode.FAST
+    private const val FAST_CELL_M = 100.0
+    private const val BALANCED_CELL_M = 50.0
     private const val MAX_CELLS = 40_000
+
+    private fun cellM(mode: SimulationMode) = if (mode == SimulationMode.FAST) FAST_CELL_M else BALANCED_CELL_M
+
+    private fun levels(mode: SimulationMode) = if (mode == SimulationMode.FAST) 2 else 3
+
+    /** The bridge variant whose physics equals the displayed mode's, so the calibration applies to what is drawn. */
+    fun primaryModel(mode: SimulationMode): String =
+        if (mode == SimulationMode.FAST) CalibrationBridge.TERRAIN else CalibrationBridge.BALANCED
 }

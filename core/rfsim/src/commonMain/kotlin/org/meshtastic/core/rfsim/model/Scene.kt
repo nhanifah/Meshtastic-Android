@@ -129,6 +129,9 @@ class Scene(
     val warnings: List<SceneWarning> = emptyList(),
 ) {
     val buildingIndex = StrTree(buildings.map { it.bounds to it })
+
+    /** The buildings reduced to urban-form statistics (built once, on first use); null without buildings. */
+    val morphology: UrbanMorphology? by lazy { UrbanMorphology.of(buildings) }
     val vegetationIndex = StrTree(vegetation.map { it.bounds to it })
 
     fun groundM(p: LatLon): Double? = terrain.elevationM(p)
