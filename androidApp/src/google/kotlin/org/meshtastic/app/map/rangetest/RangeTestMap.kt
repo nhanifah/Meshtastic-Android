@@ -19,11 +19,12 @@ package org.meshtastic.app.map.rangetest
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.NonRestartableComposable
 import androidx.compose.ui.Modifier
+import org.meshtastic.core.ui.util.RangeTestLatLng
 import org.meshtastic.core.ui.util.RangeTestMapData
 
 /** Flavor-unified entry point for the range-test map. Google Maps implementation. */
 @Composable
 @NonRestartableComposable
-fun RangeTestMap(data: RangeTestMapData, modifier: Modifier = Modifier) {
-    RangeTestGoogleMap(data = data, modifier = modifier)
+fun RangeTestMap(data: RangeTestMapData, onMapTap: ((RangeTestLatLng) -> Unit)?, modifier: Modifier = Modifier) {
+    RangeTestGoogleMap(data = data, onMapTap = onMapTap, modifier = modifier)
 }

@@ -31,6 +31,9 @@ enum class RangeTestMapView {
 
     /** One symbol per observation: received by signal band and hop class, missed as a loss ring. */
     POINTS,
+
+    /** The engine's prediction layers for this session (started by the user; may download terrain). */
+    PREDICTION,
 }
 
 /** The measurement-points view: every received / missed sample as one classified, coloured point. */

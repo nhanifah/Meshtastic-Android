@@ -102,29 +102,7 @@ class RangeTestDashboardViewModel(
 
     private suspend fun load() {
         val entity = dao.getSession(sessionId)
-        val importId = entity?.importId
-        val source =
-            withContext(dispatchers.default) {
-                when {
-                    entity == null -> null
-
-                    importId == null -> {
-                        val meta = RangeTestAnalysis.recordedSession(entity)
-                        val rows = RangeTestAnalysis.recordedRows(dao.getSamplesSnapshot(sessionId))
-                        DashboardSource(entity, null, meta, RangeTestAnalysis.qc(rows, meta).measurements)
-                    }
-
-                    else -> {
-                        val meta = repository.metadata(importId)
-                        val measurements = repository.measurements(importId)
-                        if (meta == null || measurements.isEmpty()) {
-                            null
-                        } else {
-                            DashboardSource(entity, repository.record(importId), meta, measurements)
-                        }
-                    }
-                }
-            }
+        val source = entity?.let { loadSessionSource(it, dao, repository, dispatchers.default) }
         stateFlow.update { it.copy(loading = false, session = entity, sourceMissing = source == null) }
         loaded.value = source
     }

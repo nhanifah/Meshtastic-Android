@@ -19,13 +19,16 @@ package org.meshtastic.app.map.rangetest
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import org.meshtastic.app.map.androidCustomRasterBasemaps
+import org.meshtastic.core.ui.util.RangeTestLatLng
 import org.meshtastic.core.ui.util.RangeTestMapData
 import org.meshtastic.feature.map.maplibre.MapLibreRangeTestMap
 
 /** Flavor-unified entry point for the range-test map. MapLibre implementation. */
 @Composable
-fun RangeTestMap(data: RangeTestMapData, modifier: Modifier = Modifier) = MapLibreRangeTestMap(
-    data = data,
-    modifier = modifier,
-    customBasemaps = { androidCustomRasterBasemaps() },
-)
+fun RangeTestMap(data: RangeTestMapData, onMapTap: ((RangeTestLatLng) -> Unit)?, modifier: Modifier = Modifier) =
+    MapLibreRangeTestMap(
+        data = data,
+        modifier = modifier,
+        customBasemaps = { androidCustomRasterBasemaps() },
+        onMapTap = onMapTap,
+    )

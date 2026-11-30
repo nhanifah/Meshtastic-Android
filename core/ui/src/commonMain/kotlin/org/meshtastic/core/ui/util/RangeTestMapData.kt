@@ -68,9 +68,9 @@ class RangeTestHeatRaster(
 }
 
 /**
- * Everything a range-test map draws: the signal heatmap or the individual measurement [points], the optional route, and
- * two pins. The heatmap view draws no circles; the points view draws one symbol per observation (see
- * [RangeTestPointClass]).
+ * Everything a range-test map draws: the signal heatmap (or a prediction layer) or the individual measurement [points],
+ * the optional route, two pins and the inspected point. The heatmap view draws no circles; the points view draws one
+ * symbol per observation (see [RangeTestPointClass]).
  */
 data class RangeTestMapData(
     val heat: RangeTestHeatRaster? = null,
@@ -78,6 +78,8 @@ data class RangeTestMapData(
     val track: List<RangeTestLatLng> = emptyList(),
     val sender: RangeTestMapPin? = null,
     val receiver: RangeTestMapPin? = null,
+    /** The point the user tapped to inspect a prediction; never framed by the camera. */
+    val inspected: RangeTestMapPin? = null,
 ) {
     /** Points the camera should frame on first show. */
     val boundsPoints: List<RangeTestLatLng>

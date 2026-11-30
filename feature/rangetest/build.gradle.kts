@@ -41,6 +41,8 @@ kotlin {
             implementation(projects.core.resources)
             implementation(projects.core.rfsim)
             implementation(projects.core.ui)
+            // Mapterhorn terrain tiles (fetch, disk store, Terrarium decode) for the session prediction layers.
+            implementation(projects.feature.mapTerrain)
 
             implementation(libs.meshtastic.protobufs)
             implementation(libs.okio)

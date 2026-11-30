@@ -511,7 +511,10 @@ private fun ApplicationScope.MeshtasticWindow(
                     { userLatitude, userLongitude, nodes, modifier ->
                         MapLibreDiscoveryMap(userLatitude, userLongitude, nodes, modifier)
                     },
-                LocalRangeTestMapProvider provides { data, modifier -> MapLibreRangeTestMap(data, modifier) },
+                LocalRangeTestMapProvider provides
+                    { data, onMapTap, modifier ->
+                        MapLibreRangeTestMap(data, modifier, onMapTap = onMapTap)
+                    },
                 LocalVoiceUi provides FeatureVoiceUi,
                 LocalTracerouteMapProvider provides
                     { overlay, nodePositions, onMappableCountChanged, modifier ->

@@ -111,7 +111,7 @@ internal object EvalSceneBuilder {
         )
     }
 
-    private fun terrain(
+    fun terrain(
         box: BoundingBox,
         fetcher: GeoFetcher,
         failures: MutableList<String>,

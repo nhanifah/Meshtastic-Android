@@ -16,6 +16,8 @@
  */
 package org.meshtastic.core.rfsim.engine
 
+import org.meshtastic.core.rfsim.geo.LatLon
+
 /**
  * Raster layers. Flags are 1/0; [DOMINANT_MECHANISM] is the [org.meshtastic.core.rfsim.model.PathType] ordinal;
  * [BUILDING_SHADOW] is NaN where buildings were not traced (FAST); [TRAINING_SUPPORT] is NaN without a kriging field (1
@@ -57,6 +59,28 @@ class CoverageRaster internal constructor(val grid: CoverageGrid, private val da
     fun layer(name: String): FloatArray = layer(RasterLayer.valueOf(name))
 
     fun value(layer: RasterLayer, i: Int, j: Int): Float = data.getValue(layer)[grid.index(i, j)]
+
+    /** Value of [layer] in the cell containing [p]; NaN outside the grid or where nothing was computed. */
+    fun valueAt(layer: RasterLayer, p: LatLon): Float =
+        grid.cellOf(p)?.let { (i, j) -> value(layer, i, j) } ?: Float.NaN
+
+    /**
+     * [layer] resampled (nearest cell, never interpolated) onto a [width] × [height] latitude/longitude image of [box],
+     * row 0 at the north edge, for draping over a Web or geographic map. NaN where the raster has no value.
+     */
+    fun resample(layer: RasterLayer, width: Int, height: Int, box: GeoBounds = bounds): FloatArray {
+        require(width > 0 && height > 0) { "empty image" }
+        val src = data.getValue(layer)
+        val out = FloatArray(width * height) { Float.NaN }
+        for (row in 0 until height) {
+            val lat = box.north - (row + HALF) / height * (box.north - box.south)
+            for (col in 0 until width) {
+                val lon = box.west + (col + HALF) / width * (box.east - box.west)
+                grid.cellOf(LatLon(lat, lon))?.let { (i, j) -> out[row * width + col] = src[grid.index(i, j)] }
+            }
+        }
+        return out
+    }
 
     /** Number of cells holding a value in [layer]. */
     fun computedCells(layer: RasterLayer = RasterLayer.MEDIAN_RSSI_DBM): Int =
@@ -119,5 +143,7 @@ class CoverageRaster internal constructor(val grid: CoverageGrid, private val da
         }
 
         private fun flag(b: Boolean): Double = if (b) 1.0 else 0.0
+
+        private const val HALF = 0.5
     }
 }

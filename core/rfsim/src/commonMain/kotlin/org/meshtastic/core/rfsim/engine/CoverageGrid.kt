@@ -22,6 +22,7 @@ import org.meshtastic.core.rfsim.geo.LocalFrame
 import org.meshtastic.core.rfsim.geo.Vec2
 import org.meshtastic.core.rfsim.geo.Vec3
 import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 
 /** A WGS84 bounding box in degrees. */
@@ -53,6 +54,14 @@ class CoverageGrid(val origin: LatLon, val cellSizeM: Double, val cols: Int, val
     fun toGeo(xy: Vec2): LatLon = frame.toGeo(Vec3(xy.x, xy.y, 0.0)).first
 
     fun toXY(p: LatLon): Vec2 = frame.toLocal(p).xy
+
+    /** Column and row of the cell containing [p], or null outside the grid. */
+    fun cellOf(p: LatLon): Pair<Int, Int>? {
+        val xy = toXY(p)
+        val i = floor(xy.x / cellSizeM).toInt() + cols / 2
+        val j = floor(xy.y / cellSizeM).toInt() + rows / 2
+        return if (i in 0 until cols && j in 0 until rows) i to j else null
+    }
 
     /** Corner-to-corner WGS84 box of the whole grid. */
     val bounds: GeoBounds by lazy {

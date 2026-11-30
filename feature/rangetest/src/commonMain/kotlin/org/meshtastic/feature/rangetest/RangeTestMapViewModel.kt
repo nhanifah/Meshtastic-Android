@@ -17,6 +17,7 @@
 package org.meshtastic.feature.rangetest
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -32,16 +33,22 @@ import org.koin.core.annotation.KoinViewModel
 import org.meshtastic.core.common.util.CommonUri
 import org.meshtastic.core.common.util.LocaleUnitsProvider
 import org.meshtastic.core.common.util.MeasurementSystem
+import org.meshtastic.core.common.util.nowMillis
 import org.meshtastic.core.database.dao.RangeTestDao
 import org.meshtastic.core.database.entity.RangeTestSessionEntity
 import org.meshtastic.core.di.CoroutineDispatchers
 import org.meshtastic.core.repository.FileService
+import org.meshtastic.core.ui.util.RangeTestLatLng
 import org.meshtastic.core.ui.util.RangeTestMapData
 import org.meshtastic.core.ui.util.RangeTestMapPin
 import org.meshtastic.core.ui.util.RangeTestPointClass
 import org.meshtastic.core.ui.viewmodel.safeLaunch
 import org.meshtastic.core.ui.viewmodel.stateInWhileSubscribed
 import org.meshtastic.feature.rangetest.importer.RangeTestImportRepository
+import org.meshtastic.feature.rangetest.prediction.PredictionLayer
+import org.meshtastic.feature.rangetest.prediction.PredictionTerrain
+import org.meshtastic.feature.rangetest.prediction.PredictionUiState
+import org.meshtastic.feature.rangetest.prediction.SessionPredictionController
 
 /** User-adjustable map presentation. */
 data class RangeTestMapSettings(
@@ -60,6 +67,7 @@ data class RangeTestMapUiState(
     val summary: RangeTestSummary = RangeTestSummary(),
     val pointCounts: Map<RangeTestPointClass, Int> = emptyMap(),
     val live: RangeTestRecorderState? = null,
+    val prediction: PredictionUiState = PredictionUiState(),
     val loading: Boolean = true,
 )
 
@@ -77,6 +85,8 @@ private data class RangeTestRendered(
     val pointCounts: Map<RangeTestPointClass, Int>,
 )
 
+// One small action per map control (view, metric, route, prediction, inspection): splitting them would scatter it.
+@Suppress("TooManyFunctions")
 @KoinViewModel
 class RangeTestMapViewModel(
     @InjectedParam private val sessionId: Long,
@@ -86,7 +96,19 @@ class RangeTestMapViewModel(
     recorder: RangeTestRecorder,
     localeUnitsProvider: LocaleUnitsProvider,
     dispatchers: CoroutineDispatchers,
+    predictionTerrain: PredictionTerrain,
 ) : ViewModel() {
+
+    private val prediction =
+        SessionPredictionController(
+            sessionId = sessionId,
+            scope = viewModelScope,
+            dao = rangeTestDao,
+            repository = importRepository,
+            terrain = predictionTerrain,
+            dispatchers = dispatchers,
+            now = { nowMillis },
+        )
 
     private val settings = MutableStateFlow(RangeTestMapSettings())
     private val exportEvents = MutableSharedFlow<RangeTestExportResult>(extraBufferCapacity = 1)
@@ -118,6 +140,11 @@ class RangeTestMapViewModel(
                 when (settings.view) {
                     RangeTestMapView.POINTS -> RangeTestPoints.mapData(samples, sender, settings)
 
+                    // The layer itself comes from the prediction state; only the route and the sender are drawn
+                    // here.
+                    RangeTestMapView.PREDICTION ->
+                        RangeTestPoints.mapData(samples, sender, settings).copy(points = emptyList())
+
                     RangeTestMapView.HEATMAP ->
                         RangeTestGrid.mapData(
                             samples = samples,
@@ -136,16 +163,28 @@ class RangeTestMapViewModel(
             .flowOn(dispatchers.default)
 
     val uiState: StateFlow<RangeTestMapUiState> =
-        combine(rendered, live) { r, live ->
-            // The receiver pin's label is filled in by the screen, which owns the localized text.
+        combine(rendered, live, prediction.state) { r, live, p ->
+            // The receiver and inspected pins' labels are filled in by the screen, which owns the localized text.
             val receiver = live?.fix?.let { RangeTestMapPin(it.latitude, it.longitude, label = "") }
+            val base = r.mapData.copy(receiver = receiver)
+            val mapData =
+                if (r.settings.view == RangeTestMapView.PREDICTION) {
+                    base.copy(
+                        heat = p.map.heat,
+                        points = p.map.points,
+                        inspected = p.map.inspected?.let { RangeTestMapPin(it.latitude, it.longitude, label = "") },
+                    )
+                } else {
+                    base
+                }
             RangeTestMapUiState(
                 session = r.session,
                 settings = r.settings,
-                mapData = r.mapData.copy(receiver = receiver),
+                mapData = mapData,
                 summary = r.summary,
                 pointCounts = r.pointCounts,
                 live = live,
+                prediction = p,
                 loading = false,
             )
         }
@@ -158,6 +197,20 @@ class RangeTestMapViewModel(
     fun setShowRoute(show: Boolean) = settings.update { it.copy(showRoute = show) }
 
     fun setView(view: RangeTestMapView) = settings.update { it.copy(view = view) }
+
+    /** Starts the session's prediction; it may download terrain tiles for the area (never measurements). */
+    fun startPrediction() = prediction.start()
+
+    fun cancelPrediction() = prediction.cancel()
+
+    fun setPredictionLayer(layer: PredictionLayer) = prediction.setLayer(layer)
+
+    /** Map taps inspect the prediction at that point, in the prediction view only. */
+    fun onMapTap(at: RangeTestLatLng) {
+        if (settings.value.view == RangeTestMapView.PREDICTION) prediction.inspect(at)
+    }
+
+    fun clearInspection() = prediction.clearInspection()
 
     fun togglePointClass(pointClass: RangeTestPointClass) = settings.update {
         val hidden = it.hiddenClasses

@@ -82,6 +82,7 @@ import org.meshtastic.core.resources.range_test_legend_title
 import org.meshtastic.core.resources.range_test_map_unavailable
 import org.meshtastic.core.resources.range_test_max_distance
 import org.meshtastic.core.resources.range_test_missed
+import org.meshtastic.core.resources.range_test_prediction_inspected
 import org.meshtastic.core.resources.range_test_received
 import org.meshtastic.core.resources.range_test_relayed
 import org.meshtastic.core.resources.range_test_route
@@ -93,15 +94,19 @@ import org.meshtastic.core.ui.icon.FileDownload
 import org.meshtastic.core.ui.icon.MeshtasticIcons
 import org.meshtastic.core.ui.util.KeepScreenOn
 import org.meshtastic.core.ui.util.LocalRangeTestMapProvider
+import org.meshtastic.core.ui.util.RangeTestLatLng
 import org.meshtastic.core.ui.util.RangeTestMapData
+import org.meshtastic.core.ui.util.RangeTestPointClass
 import org.meshtastic.core.ui.util.rememberSaveFileLauncher
 import org.meshtastic.feature.rangetest.RangeTestExportResult
 import org.meshtastic.feature.rangetest.RangeTestHeatmap
 import org.meshtastic.feature.rangetest.RangeTestMapSettings
+import org.meshtastic.feature.rangetest.RangeTestMapUiState
 import org.meshtastic.feature.rangetest.RangeTestMapView
 import org.meshtastic.feature.rangetest.RangeTestMapViewModel
 import org.meshtastic.feature.rangetest.RangeTestMetric
 import org.meshtastic.feature.rangetest.RangeTestSummary
+import org.meshtastic.feature.rangetest.prediction.PredictionLayer
 
 private const val PERCENT = 100f
 private const val LEGEND_STEPS = 12
@@ -142,41 +147,94 @@ fun RangeTestMapScreen(viewModel: RangeTestMapViewModel, onNavigateUp: () -> Uni
             }
             return@Scaffold
         }
-        val mapData = state.mapData.copy(receiver = state.mapData.receiver?.copy(label = you))
-        val panel: @Composable (Modifier) -> Unit = { panelModifier ->
-            Column(
-                panelModifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                MapViewSelector(state.settings.view, viewModel::setView)
-                Controls(
-                    settings = state.settings,
+        val inspectedLabel = stringResource(Res.string.range_test_prediction_inspected)
+        val mapData =
+            state.mapData.copy(
+                receiver = state.mapData.receiver?.copy(label = you),
+                inspected = state.mapData.inspected?.copy(label = inspectedLabel),
+            )
+        val tap = remember(viewModel) { { at: RangeTestLatLng -> viewModel.onMapTap(at) } }
+        val onMapTap = tap.takeIf { state.settings.view == RangeTestMapView.PREDICTION }
+        val actions =
+            remember(viewModel) {
+                MapPanelActions(
+                    onView = viewModel::setView,
                     onMetric = viewModel::setMetric,
-                    onIncludeRelayedChange = viewModel::setIncludeRelayed,
-                    onShowRouteChange = viewModel::setShowRoute,
+                    onIncludeRelayed = viewModel::setIncludeRelayed,
+                    onShowRoute = viewModel::setShowRoute,
+                    onTogglePointClass = viewModel::togglePointClass,
+                    onStartPrediction = viewModel::startPrediction,
+                    onCancelPrediction = viewModel::cancelPrediction,
+                    onPredictionLayer = viewModel::setPredictionLayer,
+                    onCloseInspection = viewModel::clearInspection,
                 )
-                if (state.settings.view == RangeTestMapView.POINTS) {
-                    PointsLegend(state.pointCounts, state.settings.hiddenClasses, viewModel::togglePointClass)
-                } else {
-                    Legend()
-                }
-                HorizontalDivider()
-                SummaryBlock(state.summary, units)
             }
-        }
+        val panel: @Composable (Modifier) -> Unit = { panelModifier -> MapPanel(state, units, actions, panelModifier) }
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
             if (maxWidth >= WIDE_LAYOUT_MIN_WIDTH) {
                 Row(Modifier.fillMaxSize()) {
-                    MapArea(mapData, Modifier.weight(1f).fillMaxHeight())
+                    MapArea(mapData, onMapTap, Modifier.weight(1f).fillMaxHeight())
                     panel(Modifier.width(SIDE_PANEL_WIDTH).fillMaxHeight())
                 }
             } else {
                 Column(Modifier.fillMaxSize()) {
-                    MapArea(mapData, Modifier.weight(1f).fillMaxWidth())
+                    MapArea(mapData, onMapTap, Modifier.weight(1f).fillMaxWidth())
                     panel(Modifier.fillMaxWidth().heightIn(max = PANEL_MAX_HEIGHT))
                 }
             }
         }
+    }
+}
+
+/** The panel's callbacks, hoisted out of the ViewModel. */
+private class MapPanelActions(
+    val onView: (RangeTestMapView) -> Unit,
+    val onMetric: (RangeTestMetric) -> Unit,
+    val onIncludeRelayed: (Boolean) -> Unit,
+    val onShowRoute: (Boolean) -> Unit,
+    val onTogglePointClass: (RangeTestPointClass) -> Unit,
+    val onStartPrediction: () -> Unit,
+    val onCancelPrediction: () -> Unit,
+    val onPredictionLayer: (PredictionLayer) -> Unit,
+    val onCloseInspection: () -> Unit,
+)
+
+@Composable
+private fun MapPanel(
+    state: RangeTestMapUiState,
+    units: MeasurementSystem,
+    actions: MapPanelActions,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        MapViewSelector(state.settings.view, actions.onView)
+        Controls(
+            settings = state.settings,
+            onMetric = actions.onMetric,
+            onIncludeRelayedChange = actions.onIncludeRelayed,
+            onShowRouteChange = actions.onShowRoute,
+        )
+        when (state.settings.view) {
+            RangeTestMapView.POINTS ->
+                PointsLegend(state.pointCounts, state.settings.hiddenClasses, actions.onTogglePointClass)
+
+            RangeTestMapView.HEATMAP -> Legend()
+
+            RangeTestMapView.PREDICTION ->
+                PredictionPanel(
+                    state = state.prediction,
+                    units = units,
+                    onStart = actions.onStartPrediction,
+                    onCancel = actions.onCancelPrediction,
+                    onLayer = actions.onPredictionLayer,
+                    onCloseInspection = actions.onCloseInspection,
+                )
+        }
+        HorizontalDivider()
+        SummaryBlock(state.summary, units)
     }
 }
 
@@ -226,7 +284,7 @@ private fun ExportMenu(baseName: String, onCsv: (CommonUri) -> Unit, onKml: (Com
 }
 
 @Composable
-private fun MapArea(data: RangeTestMapData, modifier: Modifier = Modifier) {
+private fun MapArea(data: RangeTestMapData, onMapTap: ((RangeTestLatLng) -> Unit)?, modifier: Modifier = Modifier) {
     val rangeTestMap = LocalRangeTestMapProvider.current
     Box(modifier) {
         if (data.boundsPoints.isEmpty()) {
@@ -235,7 +293,7 @@ private fun MapArea(data: RangeTestMapData, modifier: Modifier = Modifier) {
                 modifier = Modifier.align(Alignment.Center).padding(16.dp),
             )
         } else {
-            rangeTestMap(data, Modifier.fillMaxSize())
+            rangeTestMap(data, onMapTap, Modifier.fillMaxSize())
         }
     }
 }

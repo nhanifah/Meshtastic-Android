@@ -48,6 +48,7 @@ import org.meshtastic.core.resources.range_test_point_unknown_hops
 import org.meshtastic.core.resources.range_test_points_legend_colors
 import org.meshtastic.core.resources.range_test_view_heatmap
 import org.meshtastic.core.resources.range_test_view_points
+import org.meshtastic.core.resources.range_test_view_prediction
 import org.meshtastic.core.ui.util.RangeTestPointClass
 import org.meshtastic.feature.rangetest.RangeTestMapView
 import org.meshtastic.feature.rangetest.RangeTestPoints
@@ -69,6 +70,7 @@ internal fun MapViewSelector(view: RangeTestMapView, onView: (RangeTestMapView) 
         listOf(
             RangeTestMapView.HEATMAP to Res.string.range_test_view_heatmap,
             RangeTestMapView.POINTS to Res.string.range_test_view_points,
+            RangeTestMapView.PREDICTION to Res.string.range_test_view_prediction,
         )
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
         views.forEachIndexed { index, (v, label) ->

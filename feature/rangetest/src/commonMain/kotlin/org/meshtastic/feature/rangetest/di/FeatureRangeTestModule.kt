@@ -25,6 +25,7 @@ import org.meshtastic.core.di.CoroutineDispatchers
 import org.meshtastic.feature.rangetest.importer.RangeTestImportRepository
 import org.meshtastic.feature.rangetest.importer.rangeTestImportDirectory
 import org.meshtastic.feature.rangetest.importer.rangeTestImportFileSystem
+import org.meshtastic.feature.rangetest.prediction.PredictionTerrain
 
 @Module
 @ComponentScan("org.meshtastic.feature.rangetest")
@@ -41,4 +42,16 @@ class FeatureRangeTestModule {
         { nowMillis },
         dispatchers.io,
     )
+
+    /** Prediction terrain tiles sit next to the imports, in the same app-private storage. */
+    @Single
+    fun providePredictionTerrain(dispatchers: CoroutineDispatchers): PredictionTerrain {
+        val imports = rangeTestImportDirectory()
+        val dir = (imports.parent ?: imports) / PREDICTION_TERRAIN_DIR
+        return PredictionTerrain(PredictionTerrain.store(rangeTestImportFileSystem(), dir), dispatchers.io)
+    }
+
+    private companion object {
+        const val PREDICTION_TERRAIN_DIR = "terrain"
+    }
 }
