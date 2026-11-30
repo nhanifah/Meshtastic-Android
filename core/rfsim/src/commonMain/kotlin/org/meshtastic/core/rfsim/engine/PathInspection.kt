@@ -43,6 +43,7 @@ data class PathLossBreakdown(
  * reflection/diffraction [interactionPoints] (scene frame x, y, orthometric z), the Bullington [diffractionEdges] and
  * one [PathLossBreakdown] per path. Heights are orthometric meters in the terrain datum.
  */
+@Suppress("LongParameterList") // a result holder: one field per output
 class PathInspection(
     val distanceM: DoubleArray,
     val terrainM: DoubleArray,

@@ -109,7 +109,7 @@ object JointCalibrator {
         repeat(free.size) {
             val bad = free.filterIndexed { k, t -> solved.sd(k) / t.priorSd > config.rssiConfig.identifiabilityRatio }
             if (bad.isEmpty()) return@repeat
-            bad.forEach { status[it.name] = Identifiability.NOT_IDENTIFIABLE }
+            bad.forEach { term -> status[term.name] = Identifiability.NOT_IDENTIFIABLE }
             free = free - bad.toSet()
             solved = optimize(JointObjective(rssi, labels, censored, ordered, free, sigma, config), free, start, config)
         }

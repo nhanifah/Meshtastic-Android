@@ -409,6 +409,9 @@ dependencies {
     testImplementation(libs.androidx.work.testing)
     testImplementation(projects.core.testing)
     testImplementation(libs.koin.test)
+    // Koin Verify needs the prediction sources' constructor types (range-test map) on the test classpath.
+    testImplementation(projects.core.rfsim)
+    testImplementation(projects.feature.mapTerrain)
     testRuntimeOnly(libs.junit.vintage.engine)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)

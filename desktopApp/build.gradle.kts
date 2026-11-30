@@ -483,6 +483,9 @@ dependencies {
     testRuntimeOnly(libs.junit.vintage.engine)
     testImplementation(projects.core.testing)
     testImplementation(libs.koin.test)
+    // Koin Verify needs the prediction sources' constructor types (range-test map) on the test classpath.
+    testImplementation(projects.core.rfsim)
+    testImplementation(projects.feature.mapTerrain)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(kotlin("test"))
 }

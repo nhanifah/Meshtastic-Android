@@ -37,7 +37,7 @@ class RangeTestViewModel(
     private val recorder: RangeTestRecorder,
     private val sender: RangeTestBeaconSender,
     private val channels: RangeTestChannels,
-    private val rangeTestDao: RangeTestDao,
+    rangeTestDao: RangeTestDao,
     private val importRepository: RangeTestImportRepository,
     localeUnitsProvider: LocaleUnitsProvider,
 ) : ViewModel() {

@@ -50,6 +50,7 @@ data class UrbanParameters(
  * Built once per scene (linear in the buildings). Centroid assignment smears a large footprint over its cell only; with
  * the default 25 m cells and a 150 m query radius that error is small against the neighbourhood.
  */
+@Suppress("LongParameterList") // the grid and its three per-cell arrays
 class UrbanMorphology
 private constructor(
     private val cellM: Double,

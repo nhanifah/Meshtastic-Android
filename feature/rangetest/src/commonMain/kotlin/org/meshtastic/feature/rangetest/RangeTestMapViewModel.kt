@@ -87,7 +87,7 @@ private data class RangeTestRendered(
 )
 
 // One small action per map control (view, metric, route, prediction, inspection): splitting them would scatter it.
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LongParameterList")
 @KoinViewModel
 class RangeTestMapViewModel(
     @InjectedParam private val sessionId: Long,

@@ -59,7 +59,7 @@ object Wgs84 {
             val sinL = sin(lambda)
             val cosL = cos(lambda)
             val sinSigma =
-                sqrt((cosU2 * sinL) * (cosU2 * sinL) + (cosU1 * sinU2 - sinU1 * cosU2 * cosL).let { it * it })
+                sqrt((cosU2 * sinL) * (cosU2 * sinL) + (cosU1 * sinU2 - sinU1 * cosU2 * cosL).let { v -> v * v })
             if (sinSigma == 0.0) return GeodesicInverse(0.0, 0.0, 0.0)
             val cosSigma = sinU1 * sinU2 + cosU1 * cosU2 * cosL
             val sigma = atan2(sinSigma, cosSigma)

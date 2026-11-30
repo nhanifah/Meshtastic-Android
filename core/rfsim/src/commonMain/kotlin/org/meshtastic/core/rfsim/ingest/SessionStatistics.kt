@@ -117,7 +117,7 @@ data class SessionStatistics(
                 calculatedDistanceM = SummaryStats.of(packets.mapNotNull { it.calculatedDistanceM }),
                 gpsAccuracyM = SummaryStats.of(measurements.mapNotNull { it.gpsAccuracyM }),
                 gpsAccuracyMissing = measurements.count { it.gpsAccuracyM == null },
-                locationSources = measurements.groupingBy { it.locationSource ?: "" }.eachCount(),
+                locationSources = measurements.groupingBy { it.locationSource.orEmpty() }.eachCount(),
                 firstMs = first,
                 lastMs = last,
                 timestampsAvailable = first != null,

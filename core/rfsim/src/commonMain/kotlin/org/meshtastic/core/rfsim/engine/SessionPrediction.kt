@@ -61,6 +61,7 @@ data class ModelScore(val model: String, val rssi: RssiMetrics)
  * calibrated hybrid against its own physics is IMPROVED ([verdict]); otherwise the uncalibrated physics is shown and
  * [calibrationSkipReason] says why. [scores] are held-out (never in-sample) metrics.
  */
+@Suppress("LongParameterList") // a result holder: one field per output
 class SessionPredictionResult(
     val setup: SessionSetup,
     val scene: Scene,

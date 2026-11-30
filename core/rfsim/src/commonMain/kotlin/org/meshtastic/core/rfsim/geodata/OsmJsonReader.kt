@@ -85,12 +85,14 @@ internal object OsmJsonReader {
     private fun way(e: JsonObject, nodes: Map<Long, LatLon>): OsmWay {
         val inline = geometry(e["geometry"])
         val points =
-            inline
-                ?: (e["nodes"] as? JsonArray)?.let { ids ->
-                    val resolved = ids.map { (it as? JsonPrimitive)?.longOrNull?.let(nodes::get) }
-                    if (resolved.any { it == null }) emptyList() else resolved.filterNotNull()
-                }
-                ?: emptyList()
+            (
+                inline
+                    ?: (e["nodes"] as? JsonArray)?.let { ids ->
+                        val resolved = ids.map { (it as? JsonPrimitive)?.longOrNull?.let(nodes::get) }
+                        if (resolved.any { it == null }) emptyList() else resolved.filterNotNull()
+                    }
+                )
+                .orEmpty()
         return OsmWay(e.lng("id") ?: -1, tags(e), points)
     }
 

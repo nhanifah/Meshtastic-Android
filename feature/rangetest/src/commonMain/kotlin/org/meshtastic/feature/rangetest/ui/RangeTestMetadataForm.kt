@@ -215,7 +215,7 @@ private fun ProvenanceLine(
     Row(verticalAlignment = Alignment.CenterVertically) {
         val text =
             if (known) {
-                stringResource(sourceLabel(source)) + (origin?.let { " · $it" } ?: "")
+                stringResource(sourceLabel(source)) + origin?.let { " · $it" }.orEmpty()
             } else {
                 stringResource(sourceLabel(ValueSource.UNKNOWN))
             }

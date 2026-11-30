@@ -77,6 +77,8 @@ fun RangeTestImportScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val showSession by rememberUpdatedState(onShowImportedSession)
+    // Navigation must fire once per finished import, not on every recomposition as a SideEffect would.
+    @Suppress("UnnecessaryLaunchedEffect")
     LaunchedEffect(state.phase, state.roomSessionId) {
         val id = state.roomSessionId
         if (state.phase == ImportPhase.DONE && id != null) showSession(id)

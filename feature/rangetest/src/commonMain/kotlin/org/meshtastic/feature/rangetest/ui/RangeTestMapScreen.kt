@@ -189,6 +189,7 @@ fun RangeTestMapScreen(viewModel: RangeTestMapViewModel, onNavigateUp: () -> Uni
 }
 
 /** The panel's callbacks, hoisted out of the ViewModel. */
+@Suppress("LongParameterList") // one callback per panel control
 private class MapPanelActions(
     val onView: (RangeTestMapView) -> Unit,
     val onMetric: (RangeTestMetric) -> Unit,

@@ -115,6 +115,7 @@ data class CoverageStats(
 )
 
 /** A finished (or incrementally updated) coverage run. */
+@Suppress("LongParameterList") // a result holder: one field per output
 class CoverageResult(
     val config: SimulationConfig,
     val calibration: EngineCalibration?,

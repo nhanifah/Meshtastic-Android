@@ -122,7 +122,7 @@ internal object RobustRegression {
         val theta = DoubleArray(p)
         val pinned = BooleanArray(p)
         repeat(2 * p + 1) {
-            val free = (0 until p).filter { !pinned[it] }
+            val free = (0 until p).filter { k -> !pinned[k] }
             val sub = Array(free.size) { i -> DoubleArray(free.size) { j -> a[free[i]][free[j]] } }
             val rhs =
                 DoubleArray(free.size) { i ->

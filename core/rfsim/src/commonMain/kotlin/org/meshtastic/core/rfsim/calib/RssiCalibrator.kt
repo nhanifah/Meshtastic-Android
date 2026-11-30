@@ -91,7 +91,7 @@ object RssiCalibrator {
         repeat(free.size) {
             val bad = free.filter { t -> fit.sd(t) / t.priorSd > config.identifiabilityRatio }
             if (bad.isEmpty()) return@repeat
-            bad.forEach { status[it.name] = Identifiability.NOT_IDENTIFIABLE }
+            bad.forEach { term -> status[term.name] = Identifiability.NOT_IDENTIFIABLE }
             free = free - bad.toSet()
             fit = solveFree(data, ordered, free, config)
         }

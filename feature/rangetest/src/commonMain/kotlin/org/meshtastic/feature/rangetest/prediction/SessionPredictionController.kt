@@ -47,7 +47,7 @@ import kotlin.math.abs
  * Runs one session's prediction on demand ([start]) and keeps the layer, map image and point inspection in [state].
  * Nothing runs, and no terrain is downloaded, until the user starts it. Cancelling [scope] cancels the run.
  */
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LongParameterList")
 class SessionPredictionController(
     private val sessionId: Long,
     private val scope: CoroutineScope,

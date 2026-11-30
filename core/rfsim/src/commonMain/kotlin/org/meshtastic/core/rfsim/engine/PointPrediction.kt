@@ -48,6 +48,7 @@ data class PredictionProvenance(
  * diffuse paths that add in power. [link] holds the RSSI distribution, SNR, SINR, sensitivity, margin, reception
  * probability and the uncertainty breakdown.
  */
+@Suppress("LongParameterList") // a result holder: one field per output
 class PointPrediction(
     val receiver: LatLon,
     val receiverHeightAglM: Double,

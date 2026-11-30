@@ -19,6 +19,7 @@ package org.meshtastic.app.wear
 import android.app.Application
 import co.touchlab.kermit.Logger
 import com.google.android.gms.wearable.Wearable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -137,9 +138,15 @@ class WearBridge(
         watches.keys.forEach { send(it, PhoneRelayProtocol.PATH_FROM_RADIO, frame) }
     }
 
+    @Suppress("TooGenericExceptionCaught")
     private suspend fun send(nodeId: String, path: String, payload: ByteArray) {
-        runCatching { messageClient.sendMessage(nodeId, path, payload).await() }
-            .onFailure { Logger.w { "Wear bridge could not reach watch: ${it.message}" } }
+        try {
+            messageClient.sendMessage(nodeId, path, payload).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.w { "Wear bridge could not reach watch: ${e.message}" }
+        }
     }
 
     private fun statusPayload(connected: Boolean) = byteArrayOf(if (connected) 1 else 0)
