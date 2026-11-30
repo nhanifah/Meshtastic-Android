@@ -2363,6 +2363,16 @@
     <string name="tracker_color_node">Node colour</string>
     <string name="tracker_enabled">Show trails on the map</string>
     <string name="tracker_enabled_summary">Draw a trail behind every node that moves, the way aprs.to does</string>
+    <string name="tracker_point_direct">Heard directly by %1$s</string>
+    <string name="tracker_point_mqtt">Arrived over MQTT, not over the radio</string>
+    <string name="tracker_point_only_our_radio">Only the path to this radio is known. Other nodes that heard it do not report back.</string>
+    <string name="tracker_point_own">Sent from this device</string>
+    <string name="tracker_point_relay_unknown">Relayed by a node ending in %1$s that is not in the node list</string>
+    <string name="tracker_point_relayed">Relayed to %2$s by %1$s</string>
+    <string name="tracker_point_relayed_guess">Relayed to %2$s, probably by %1$s</string>
+    <string name="tracker_point_signal">SNR %1$s dB · RSSI %2$d dBm</string>
+    <string name="tracker_point_this_radio">this radio</string>
+    <string name="tracker_point_unknown_route">The packet did not record how it travelled</string>
     <string name="tracker_show_direction">Dead reckoning line</string>
     <string name="tracker_show_direction_summary">A dashed line ahead of a moving node that grows from its last position at its speed and heading, for up to 15 minutes</string>
     <string name="tracker_show_dots">Dot on every position</string>

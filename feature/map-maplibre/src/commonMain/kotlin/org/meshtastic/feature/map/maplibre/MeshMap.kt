@@ -154,6 +154,7 @@ fun rememberMeshMapState(
     val displayUnits by viewModel.displayUnits.collectAsStateWithLifecycle()
     val trackerViewModel: TrackerViewModel = koinViewModel()
     val tracker by trackerViewModel.state.collectAsStateWithLifecycle()
+    val trailSelection by trackerViewModel.selectedPoint.collectAsStateWithLifecycle()
     val tacticalViewModel: TacticalUnitsViewModel = koinViewModel()
     val tactical by tacticalViewModel.state.collectAsStateWithLifecycle()
 
@@ -195,7 +196,7 @@ fun rememberMeshMapState(
             }
 
             if (trails.isNotEmpty()) {
-                TrackerLayers(trails = trails, trailColors = trailColors, settings = tracker.settings)
+                TrackerLayers(trails, trailColors, tracker.settings, trailSelection, trackerViewModel::selectPoint)
             }
 
             MeshMapNodeLayers(

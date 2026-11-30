@@ -244,6 +244,7 @@ import org.meshtastic.feature.map.trackFadeLevel
 import org.meshtastic.feature.map.trackFadeLevelAlpha
 import org.meshtastic.feature.map.trackRecency
 import org.meshtastic.feature.map.tracker.TrackerViewModel
+import org.meshtastic.feature.map.tracker.TrailPointCardSlot
 import org.meshtastic.feature.map.tracker.trailColors
 import org.meshtastic.feature.map.tracker.visibleTrails
 import org.meshtastic.proto.BoundingBox
@@ -522,6 +523,7 @@ fun MapView(
     // The tracker's trails follow the map's own filters, and are drawn on the main map only.
     val trackerViewModel: TrackerViewModel = koinViewModel()
     val tracker by trackerViewModel.state.collectAsStateWithLifecycle()
+    val trailSelection by trackerViewModel.selectedPoint.collectAsStateWithLifecycle()
     val trackerTrails = if (mode is GoogleMapMode.Main) tracker.visibleTrails(filteredNodes) else emptyList()
     val trackerColors =
         remember(filteredNodes, tracker.settings.colorMode) { trailColors(filteredNodes, tracker.settings.colorMode) }
@@ -887,6 +889,8 @@ fun MapView(
                             trailColors = trackerColors,
                             settings = tracker.settings,
                             cameraPositionState = cameraPositionState,
+                            selection = trailSelection,
+                            onPointClick = trackerViewModel::selectPoint,
                         )
                     }
                     if (tacticalUnits.units.isNotEmpty()) {
@@ -933,6 +937,13 @@ fun MapView(
                         displayNodes = tracerouteDisplayNodes,
                     )
             }
+        }
+
+        if (isMainMode) {
+            TrailPointCardSlot(
+                onOpenNode = navigateToNodeDetails,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
+            )
         }
 
         if (tacticalMap && isMainMode) {

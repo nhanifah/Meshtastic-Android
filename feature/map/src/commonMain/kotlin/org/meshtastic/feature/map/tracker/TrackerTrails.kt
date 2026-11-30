@@ -26,8 +26,31 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** One fix on a trail: where the node was, and when (epoch seconds). */
-data class TrailPoint(val latitude: Double, val longitude: Double, val timeSeconds: Long)
+/**
+ * How our radio heard one position packet: the hops it took, the low byte of the node that relayed it last (all the
+ * firmware records of a relay), and the signal of the copy we heard.
+ */
+data class PointReception(
+    /** Hops taken, or null when the sender's firmware did not record its starting hop limit. */
+    val hopsAway: Int? = null,
+    /** Low byte of the last relay's node number, or null when the firmware did not record it. */
+    val relayByte: Int? = null,
+    val snr: Float? = null,
+    val rssi: Int? = null,
+    /** It came over MQTT, so no radio path to it exists. */
+    val viaMqtt: Boolean = false,
+)
+
+/**
+ * One fix on a trail: where the node was, and when (epoch seconds). [reception] is how we heard it, null for our own
+ * fixes and for fixes whose packet is not known.
+ */
+data class TrailPoint(
+    val latitude: Double,
+    val longitude: Double,
+    val timeSeconds: Long,
+    val reception: PointReception? = null,
+)
 
 /**
  * A stretch of trail drawn as one line. [jump] marks a leg the node did not visibly travel — it went quiet for too long
@@ -100,6 +123,8 @@ data class TrackerFix(
     val groundTrackDeg: Double? = null,
     /** When the fix reached us (epoch seconds); the fix's own time when unknown. */
     val receivedSeconds: Long = timeSeconds,
+    /** How we heard it; null for our own fixes. */
+    val reception: PointReception? = null,
 )
 
 /**
@@ -126,7 +151,7 @@ fun buildNodeTrail(
     if (inTail.isEmpty()) return null
 
     val merged = mergeStationary(inTail, rules.stationaryRadiusMeters)
-    val points = merged.map { TrailPoint(it.latitude, it.longitude, it.timeSeconds) }
+    val points = merged.map { it.toPoint() }
     val segments = segment(points, rules)
     val newest = merged.last()
     val speed = currentSpeed(merged, rules)
@@ -200,19 +225,18 @@ private fun mergeStationary(fixes: List<TrackerFix>, radius: Double): List<Track
 private fun segment(points: List<TrailPoint>, rules: TrackerRules): List<TrailSegment> {
     if (points.size < 2) return emptyList()
     val segments = mutableListOf<TrailSegment>()
-    var run = mutableListOf(points.first())
+    val run = mutableListOf(points.first())
     for (i in 1 until points.size) {
         val a = points[i - 1]
         val b = points[i]
         if (isJump(a, b, rules)) {
-            if (run.size > 1) segments += TrailSegment(run, jump = false)
+            if (run.size > 1) segments += TrailSegment(run.toList(), jump = false)
             segments += TrailSegment(listOf(a, b), jump = true)
-            run = mutableListOf(b)
-        } else {
-            run += b
+            run.clear()
         }
+        run += b
     }
-    if (run.size > 1) segments += TrailSegment(run, jump = false)
+    if (run.size > 1) segments += TrailSegment(run.toList(), jump = false)
     return segments
 }
 
@@ -247,6 +271,6 @@ private fun motion(
     return TrailMotion(from = newest.toPoint(), speedMetersPerSecond = speed, headingDeg = heading)
 }
 
-private fun TrackerFix.toPoint() = TrailPoint(latitude, longitude, timeSeconds)
+private fun TrackerFix.toPoint() = TrailPoint(latitude, longitude, timeSeconds, reception)
 
 private const val KMH_PER_MPS = 3.6

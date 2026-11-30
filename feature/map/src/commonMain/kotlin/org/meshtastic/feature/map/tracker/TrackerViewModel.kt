@@ -19,6 +19,7 @@ package org.meshtastic.feature.map.tracker
 import androidx.lifecycle.ViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
@@ -40,6 +41,7 @@ import org.meshtastic.core.repository.TrackerPrefs
 import org.meshtastic.core.repository.TrackerSettings
 import org.meshtastic.core.ui.util.toPosition
 import org.meshtastic.core.ui.viewmodel.stateInWhileSubscribed
+import org.meshtastic.proto.MeshPacket
 import org.meshtastic.proto.PortNum
 import kotlin.time.Duration.Companion.seconds
 
@@ -131,6 +133,31 @@ class TrackerViewModel(
             }
             .stateInWhileSubscribed(initialValue = TrackerState(settings = settings.value))
 
+    private val selection = MutableStateFlow<SelectedTrailPoint?>(null)
+
+    /**
+     * The trail dot the user tapped and how its fix reached our radio, or null while none is. Resolved against the
+     * whole node list, so a relay that sent no position is still named.
+     */
+    val selectedPoint: StateFlow<TrailPointSelection?> =
+        combine(selection, nodeRepository.nodeDBbyNum, nodeRepository.ourNodeInfo) { selected, nodes, ourNode ->
+            selected?.let {
+                TrailPointSelection(
+                    selected = it,
+                    path = receptionPath(it, nodes.values.toList(), ourNode),
+                    sender = nodes[it.nodeNum],
+                    ourNode = ourNode,
+                )
+            }
+        }
+            .flowOn(dispatchers.default)
+            .stateInWhileSubscribed(initialValue = null)
+
+    /** Selects a tapped trail dot, or clears the selection with null. */
+    fun selectPoint(point: SelectedTrailPoint?) {
+        selection.value = point
+    }
+
     companion object {
         /** Upper bound on log rows read for one tail, so an 18-hour tail on a busy mesh stays bounded. */
         const val MAX_TRACKER_LOGS = 20_000
@@ -180,8 +207,20 @@ private fun MeshLog.toTrackerFix(): TrackerFix? {
         groundSpeedKmh = position.ground_speed,
         groundTrackDeg = groundTrackToDegrees(position.ground_track),
         receivedSeconds = received_date / MILLIS,
+        reception = if (fromNum == MeshLog.NODE_NUM_LOCAL) null else meshPacket?.toReception(),
     )
 }
+
+/** How our radio heard [this] packet, as far as the packet records it. */
+internal fun MeshPacket.toReception(): PointReception = PointReception(
+    hopsAway = (hop_start - hop_limit).takeIf { hop_start > 0 && it >= 0 },
+    relayByte = (relay_node and RELAY_BYTE_MASK).takeIf { it != 0 },
+    snr = rx_snr.takeIf { it != 0f },
+    rssi = rx_rssi.takeIf { it != 0 },
+    viaMqtt = via_mqtt,
+)
+
+private const val RELAY_BYTE_MASK = 0xFF
 
 private const val DEG_PER_UNIT = 1e-7
 private const val MILLIS = 1000L

@@ -19,8 +19,10 @@ package org.meshtastic.app.map
 import android.graphics.Paint
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.core.graphics.applyCanvas
 import androidx.core.graphics.createBitmap
@@ -39,8 +41,11 @@ import com.google.android.gms.maps.model.Polyline
 import com.google.android.gms.maps.model.PolylineOptions
 import com.google.android.gms.maps.model.RoundCap
 import com.google.maps.android.compose.CameraPositionState
+import com.google.maps.android.compose.InputHandler
 import com.google.maps.android.compose.MapEffect
 import com.google.maps.android.compose.MapsComposeExperimentalApi
+import com.google.maps.android.compose.Polyline
+import com.google.maps.android.compose.rememberUpdatedMarkerState
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -51,11 +56,15 @@ import org.meshtastic.core.common.util.nowMillis
 import org.meshtastic.core.common.util.nowSeconds
 import org.meshtastic.core.repository.TrackerSettings
 import org.meshtastic.feature.map.tracker.NodeTrail
+import org.meshtastic.feature.map.tracker.SelectedTrailPoint
 import org.meshtastic.feature.map.tracker.TrackerRipple
 import org.meshtastic.feature.map.tracker.TrackerZoom
 import org.meshtastic.feature.map.tracker.TrailPoint
+import org.meshtastic.feature.map.tracker.TrailPointSelection
 import org.meshtastic.feature.map.tracker.deadReckoningEnd
 import kotlin.math.roundToInt
+import androidx.compose.ui.graphics.Color as ComposeColor
+import com.google.maps.android.compose.Marker as ComposeMarker
 
 /** What the overlay draws in one pass. */
 private data class TrackerFrame(
@@ -82,9 +91,21 @@ internal fun TrackerOverlay(
     trailColors: Map<Int, Int>,
     settings: TrackerSettings,
     cameraPositionState: CameraPositionState,
+    selection: TrailPointSelection?,
+    onPointClick: (SelectedTrailPoint) -> Unit,
 ) {
     val density = LocalDensity.current.density
     val frame by rememberUpdatedState(TrackerFrame(trails, trailColors, settings))
+
+    // The dots are the map's own markers, not maps-compose nodes, so their taps arrive here rather than at a Marker.
+    InputHandler(
+        onMarkerClick = { marker ->
+            val tapped = marker.tag as? SelectedTrailPoint
+            tapped?.let(onPointClick)
+            tapped != null
+        },
+    )
+    if (selection != null) ReceptionPathOverlay(selection, trailColors, density)
 
     MapEffect(density) { map ->
         val drawer = TrackerDrawer(map, density)
@@ -163,6 +184,7 @@ private class TrackerDrawer(private val map: GoogleMap, private val density: Flo
             dotPoints.forEachIndexed { index, point ->
                 val dot = nodeDots.getOrNull(index) ?: addDot(icon).also(nodeDots::add)
                 dot.position = point.toLatLng()
+                dot.tag = SelectedTrailPoint(trail.nodeNum, point)
                 dot.setIcon(icon)
                 dot.isVisible = dotsVisible
             }
@@ -282,12 +304,41 @@ private class TrackerDrawer(private val map: GoogleMap, private val density: Flo
         listOf(Dash(onDp * density), Gap(offDp * density))
 }
 
+/** The tapped dot's ring and the dashed line from it through the last relay to our radio, aprs.to's "heard by" line. */
+@Composable
+private fun ReceptionPathOverlay(selection: TrailPointSelection, trailColors: Map<Int, Int>, density: Float) {
+    val color = trailColors[selection.selected.nodeNum] ?: FALLBACK_COLOR
+    val line = selection.path.line
+    if (line.size > 1) {
+        Polyline(
+            points = line.map { (lat, lon) -> LatLng(lat, lon) },
+            color = ComposeColor(color.withAlpha(PATH_ALPHA)),
+            width = PATH_WIDTH_DP * density,
+            pattern = listOf(Dash(PATH_DASH_DP * density), Gap(PATH_GAP_DP * density)),
+            zIndex = PATH_Z_INDEX,
+        )
+    }
+    val icon = remember(color, density) { dotIcon(color, density, SELECTED_SIZE_DP, SELECTED_RIM_DP) }
+    ComposeMarker(
+        state = rememberUpdatedMarkerState(position = selection.selected.point.toLatLng()),
+        icon = icon,
+        anchor = Offset(CENTER, CENTER),
+        zIndex = PATH_Z_INDEX,
+        onClick = { true },
+    )
+}
+
 /** A filled dot with a white rim, drawn straight to a bitmap so building it never composes. */
-private fun dotIcon(color: Int, density: Float): BitmapDescriptor {
-    val sizePx = (DOT_SIZE_DP * density).roundToInt().coerceAtLeast(1)
+private fun dotIcon(
+    color: Int,
+    density: Float,
+    sizeDp: Float = DOT_SIZE_DP,
+    rimDp: Float = DOT_RIM_DP,
+): BitmapDescriptor {
+    val sizePx = (sizeDp * density).roundToInt().coerceAtLeast(1)
     val bitmap = createBitmap(sizePx, sizePx)
     val radius = sizePx / 2f
-    val rim = (DOT_RIM_DP * density).coerceAtLeast(1f)
+    val rim = (rimDp * density).coerceAtLeast(1f)
     val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
     val stroke =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -348,6 +399,13 @@ private const val RIPPLE_RADIUS_STEP_DP = 10f
 private const val RIPPLE_STROKE_DP = 3f
 private const val RIPPLE_FRAME_MS = 50L
 private const val SECOND_MS = 1_000L
+private const val PATH_Z_INDEX = 0.9f
+private const val PATH_ALPHA = 0.9f
+private const val PATH_WIDTH_DP = 3f
+private const val PATH_DASH_DP = 6f
+private const val PATH_GAP_DP = 6f
+private const val SELECTED_SIZE_DP = 18f
+private const val SELECTED_RIM_DP = 3f
 
 /** Slate, for a trail whose node is not in the database any more. */
 private const val FALLBACK_COLOR = 0xFF607D8B.toInt()

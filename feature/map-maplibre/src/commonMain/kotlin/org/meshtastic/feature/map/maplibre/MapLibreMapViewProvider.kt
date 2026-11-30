@@ -78,6 +78,7 @@ import org.meshtastic.feature.map.maplibre.geojson.ClusterMember
 import org.meshtastic.feature.map.maplibre.layers.CustomLayer
 import org.meshtastic.feature.map.maplibre.style.Basemap
 import org.meshtastic.feature.map.maplibre.style.MapOverlay
+import org.meshtastic.feature.map.tracker.TrailPointCardSlot
 
 /**
  * MapLibre implementation of [MapViewProvider], shared by the F-Droid flavor and the desktop app.
@@ -185,6 +186,11 @@ class MapLibreMapViewProvider(
             OfflineIndicator(viewModel)
 
             TacticalHudOverlay(mapState = mapState, viewModel = viewModel)
+
+            TrailPointCardSlot(
+                onOpenNode = navigateToNodeDetails,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
+            )
 
             MapToolbar(
                 basemaps = basemaps,

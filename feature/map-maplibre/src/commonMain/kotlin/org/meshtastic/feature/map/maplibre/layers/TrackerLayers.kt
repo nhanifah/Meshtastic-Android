@@ -28,6 +28,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.maplibre.compose.expressions.dsl.asNumber
 import org.maplibre.compose.expressions.dsl.const
@@ -36,6 +38,7 @@ import org.maplibre.compose.expressions.dsl.dp
 import org.maplibre.compose.expressions.dsl.feature
 import org.maplibre.compose.expressions.value.LineCap
 import org.maplibre.compose.expressions.value.LineJoin
+import org.maplibre.compose.interaction.ClickResult
 import org.maplibre.compose.layers.CircleLayer
 import org.maplibre.compose.layers.LineLayer
 import org.maplibre.spatialk.geojson.Feature
@@ -49,14 +52,18 @@ import org.meshtastic.core.repository.TrackerSettings
 import org.meshtastic.feature.map.maplibre.geojson.rememberFeatureSource
 import org.meshtastic.feature.map.maplibre.geojson.toCssHex
 import org.meshtastic.feature.map.tracker.NodeTrail
+import org.meshtastic.feature.map.tracker.SelectedTrailPoint
 import org.meshtastic.feature.map.tracker.TrackerRipple
 import org.meshtastic.feature.map.tracker.TrackerZoom
 import org.meshtastic.feature.map.tracker.TrailPoint
+import org.meshtastic.feature.map.tracker.TrailPointSelection
 import org.meshtastic.feature.map.tracker.deadReckoningEnd
 
 private const val COLOR_KEY = "color"
 private const val ALPHA_KEY = "alpha"
 private const val RADIUS_KEY = "radius"
+private const val NODE_KEY = "node"
+private const val INDEX_KEY = "index"
 
 /**
  * The tracker's trails on the mesh map, drawn the way aprs.to draws a station:
@@ -72,7 +79,13 @@ private const val RADIUS_KEY = "radius"
  * @param trailColors Node number to the trail's colour, as packed ARGB.
  */
 @Composable
-internal fun TrackerLayers(trails: List<NodeTrail>, trailColors: Map<Int, Int>, settings: TrackerSettings) {
+internal fun TrackerLayers(
+    trails: List<NodeTrail>,
+    trailColors: Map<Int, Int>,
+    settings: TrackerSettings,
+    selection: TrailPointSelection?,
+    onPointClick: (SelectedTrailPoint) -> Unit,
+) {
     val trailsMinZoom = TrackerZoom.trails(settings.tailMinutes) - TrackerZoom.MAPLIBRE_ZOOM_OFFSET
     val dotsMinZoom = TrackerZoom.DOTS - TrackerZoom.MAPLIBRE_ZOOM_OFFSET
 
@@ -130,10 +143,71 @@ internal fun TrackerLayers(trails: List<NodeTrail>, trailColors: Map<Int, Int>, 
             radius = const(DOT_RADIUS_DP.dp),
             strokeColor = const(Color.White),
             strokeWidth = const(DOT_STROKE_DP.dp),
+            onClick = { features ->
+                val tapped = features.firstNotNullOfOrNull { it.properties.toSelectedPoint(trails) }
+                if (tapped == null) {
+                    ClickResult.Pass
+                } else {
+                    onPointClick(tapped)
+                    ClickResult.Consume
+                }
+            },
         )
     }
 
+    if (selection != null) ReceptionPathLayers(selection, trailColors)
+
     TrackerRippleLayer(trails = trails, trailColors = trailColors, minZoom = trailsMinZoom)
+}
+
+/** The tapped dot's ring and the dashed line from it through the last relay to our radio, aprs.to's "heard by" line. */
+@Composable
+private fun ReceptionPathLayers(selection: TrailPointSelection, trailColors: Map<Int, Int>) {
+    val color = Color(trailColors[selection.selected.nodeNum] ?: FALLBACK_COLOR)
+    val line = selection.path.line
+    if (line.size > 1) {
+        val path =
+            rememberFeatureSource(line) {
+                FeatureCollection(
+                    listOf(
+                        Feature<LineString, JsonObject?>(
+                            geometry = LineString(line.map { (lat, lon) -> Position(longitude = lon, latitude = lat) }),
+                            properties = null,
+                        ),
+                    ),
+                )
+            }
+        LineLayer(
+            id = "tracker-reception-path",
+            source = path,
+            cap = const(LineCap.Butt),
+            color = const(color),
+            width = const(PATH_WIDTH_DP.dp),
+            opacity = const(PATH_OPACITY),
+            dasharray = const(listOf<Number>(PATH_DASH, PATH_GAP)),
+        )
+    }
+    val point = selection.selected.point
+    val ring =
+        rememberFeatureSource(point) {
+            FeatureCollection(listOf(Feature<Point, JsonObject?>(geometry = Point(point.toGeo()), properties = null)))
+        }
+    CircleLayer(
+        id = "tracker-selected-dot",
+        source = ring,
+        color = const(color),
+        radius = const(SELECTED_RADIUS_DP.dp),
+        strokeColor = const(Color.White),
+        strokeWidth = const(SELECTED_STROKE_DP.dp),
+    )
+}
+
+/** The trail dot a tapped feature stands for, found by its node and its place on that node's trail. */
+private fun JsonObject?.toSelectedPoint(trails: List<NodeTrail>): SelectedTrailPoint? {
+    val nodeNum = this?.get(NODE_KEY)?.jsonPrimitive?.intOrNull
+    val index = this?.get(INDEX_KEY)?.jsonPrimitive?.intOrNull
+    val point = index?.let { i -> trails.firstOrNull { it.nodeNum == nodeNum }?.points?.getOrNull(i) }
+    return if (nodeNum != null && point != null) SelectedTrailPoint(nodeNum, point) else null
 }
 
 /** aprs.to's "packet heard" ripple over each trail whose newest fix has just arrived. */
@@ -221,10 +295,15 @@ internal fun dotFeatures(trails: List<NodeTrail>, trailColors: Map<Int, Int>): F
     FeatureCollection(
         trails.flatMap { trail ->
             val color = trail.colorHex(trailColors)
-            trail.points.dropLast(1).map { point ->
+            trail.points.dropLast(1).mapIndexed { index, point ->
                 Feature<Point, JsonObject?>(
                     geometry = Point(point.toGeo()),
-                    properties = buildJsonObject { put(COLOR_KEY, color) },
+                    properties =
+                    buildJsonObject {
+                        put(COLOR_KEY, color)
+                        put(NODE_KEY, trail.nodeNum)
+                        put(INDEX_KEY, index)
+                    },
                 )
             }
         },
@@ -273,6 +352,12 @@ private const val RIPPLE_RADIUS_STEP_DP = 10
 private const val RIPPLE_STROKE_DP = 3
 private const val RIPPLE_FRAME_MS = 50L
 private const val SECOND_MS = 1_000L
+private const val PATH_WIDTH_DP = 3
+private const val PATH_OPACITY = 0.9f
+private const val PATH_DASH = 2
+private const val PATH_GAP = 2
+private const val SELECTED_RADIUS_DP = 8
+private const val SELECTED_STROKE_DP = 3
 
 /** Slate, for a trail whose node is not in the database any more. */
 private const val FALLBACK_COLOR = 0xFF607D8B.toInt()

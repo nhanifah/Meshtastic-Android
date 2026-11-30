@@ -2288,6 +2288,16 @@ tracker_color_mode
 tracker_color_node
 tracker_enabled
 tracker_enabled_summary
+tracker_point_direct
+tracker_point_mqtt
+tracker_point_only_our_radio
+tracker_point_own
+tracker_point_relay_unknown
+tracker_point_relayed
+tracker_point_relayed_guess
+tracker_point_signal
+tracker_point_this_radio
+tracker_point_unknown_route
 tracker_show_direction
 tracker_show_direction_summary
 tracker_show_dots
