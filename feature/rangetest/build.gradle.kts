@@ -15,7 +15,10 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-plugins { alias(libs.plugins.meshtastic.kmp.feature) }
+plugins {
+    alias(libs.plugins.meshtastic.kmp.feature)
+    alias(libs.plugins.meshtastic.kotlinx.serialization)
+}
 
 kotlin {
     jvm()
@@ -36,12 +39,20 @@ kotlin {
             implementation(projects.core.navigation)
             implementation(projects.core.repository)
             implementation(projects.core.resources)
+            implementation(projects.core.rfsim)
             implementation(projects.core.ui)
+            // Mapterhorn terrain tiles (fetch, disk store, Terrarium decode) for the session prediction layers.
+            implementation(projects.feature.mapTerrain)
 
             implementation(libs.meshtastic.protobufs)
             implementation(libs.okio)
+            // Overpass (OSM buildings) for the prediction layers, through the app's shared HttpClient.
+            implementation(libs.ktor.client.core)
         }
 
-        commonTest.dependencies { implementation(libs.kotlinx.coroutines.test) }
+        commonTest.dependencies {
+            implementation(libs.kotlinx.coroutines.test)
+            implementation(libs.okio.fakefilesystem)
+        }
     }
 }

@@ -295,8 +295,8 @@ open class MainActivity : AppCompatActivity() {
                 },
             LocalVoiceUi provides FeatureVoiceUi,
             LocalRangeTestMapProvider provides
-                { data, modifier ->
-                    org.meshtastic.app.map.rangetest.RangeTestMap(data, modifier)
+                { data, onMapTap, modifier ->
+                    org.meshtastic.app.map.rangetest.RangeTestMap(data, onMapTap, modifier)
                 },
             LocalMapMainScreenProvider provides
                 { onClickNodeChip, navigateToNodeDetails, waypointId, sitePlannerNodeNum, onOpenMeshHud ->

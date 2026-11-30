@@ -16,9 +16,53 @@
  */
 package org.meshtastic.feature.rangetest.di
 
+import io.ktor.client.HttpClient
 import org.koin.core.annotation.ComponentScan
 import org.koin.core.annotation.Module
+import org.koin.core.annotation.Single
+import org.meshtastic.core.common.util.nowMillis
+import org.meshtastic.core.database.dao.RangeTestDao
+import org.meshtastic.core.di.CoroutineDispatchers
+import org.meshtastic.feature.rangetest.importer.RangeTestImportRepository
+import org.meshtastic.feature.rangetest.importer.rangeTestImportDirectory
+import org.meshtastic.feature.rangetest.importer.rangeTestImportFileSystem
+import org.meshtastic.feature.rangetest.prediction.PredictionOsm
+import org.meshtastic.feature.rangetest.prediction.PredictionTerrain
 
 @Module
 @ComponentScan("org.meshtastic.feature.rangetest")
-class FeatureRangeTestModule
+class FeatureRangeTestModule {
+    /** The import store lives in app-private storage; see `rangeTestImportDirectory`. */
+    @Single
+    fun provideRangeTestImportRepository(
+        dao: RangeTestDao,
+        dispatchers: CoroutineDispatchers,
+    ): RangeTestImportRepository = RangeTestImportRepository(
+        rangeTestImportFileSystem(),
+        rangeTestImportDirectory(),
+        dao,
+        { nowMillis },
+        dispatchers.io,
+    )
+
+    /** Prediction terrain tiles sit next to the imports, in the same app-private storage. */
+    @Single
+    fun providePredictionTerrain(dispatchers: CoroutineDispatchers): PredictionTerrain {
+        val imports = rangeTestImportDirectory()
+        val dir = (imports.parent ?: imports) / PREDICTION_TERRAIN_DIR
+        return PredictionTerrain(PredictionTerrain.store(rangeTestImportFileSystem(), dir), dispatchers.io)
+    }
+
+    /** OSM responses are cached next to the terrain, in the same app-private storage. */
+    @Single
+    fun providePredictionOsm(http: HttpClient, dispatchers: CoroutineDispatchers): PredictionOsm {
+        val imports = rangeTestImportDirectory()
+        val dir = (imports.parent ?: imports) / PREDICTION_OSM_DIR
+        return PredictionOsm(http, PredictionOsm.cache(rangeTestImportFileSystem(), dir), dispatchers.io) { nowMillis }
+    }
+
+    private companion object {
+        const val PREDICTION_TERRAIN_DIR = "terrain"
+        const val PREDICTION_OSM_DIR = "osm"
+    }
+}

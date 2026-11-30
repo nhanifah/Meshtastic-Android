@@ -24,10 +24,12 @@ import org.meshtastic.core.ui.component.PlaceholderScreen
 /**
  * Provides the range-test map: the signal heatmap draped over the base map, the receiver's route and the sender and
  * receiver pins, all described by a platform-neutral [RangeTestMapData]. Google Maps backs it on the google flavor,
- * MapLibre on fdroid and desktop.
+ * MapLibre on fdroid and desktop. A non-null `onMapTap` receives taps on the map (point inspection).
  */
 @Suppress("Wrapping", "CompositionLocalAllowlist")
 val LocalRangeTestMapProvider =
-    compositionLocalOf<@Composable (data: RangeTestMapData, modifier: Modifier) -> Unit> {
-        { _, _ -> PlaceholderScreen("Range Test Map") }
+    compositionLocalOf<
+        @Composable (data: RangeTestMapData, onMapTap: ((RangeTestLatLng) -> Unit)?, modifier: Modifier) -> Unit,
+        > {
+        { _, _, _ -> PlaceholderScreen("Range Test Map") }
     }

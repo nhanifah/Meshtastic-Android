@@ -34,6 +34,8 @@ import kotlinx.serialization.json.put
 import org.maplibre.compose.camera.CameraPosition
 import org.maplibre.compose.expressions.dsl.const
 import org.maplibre.compose.expressions.value.LineCap
+import org.maplibre.compose.interaction.ClickResult
+import org.maplibre.compose.interaction.MapInteractions
 import org.maplibre.compose.layers.LineLayer
 import org.maplibre.compose.layers.RasterLayer
 import org.maplibre.compose.sources.rememberImageSource
@@ -44,6 +46,7 @@ import org.maplibre.spatialk.geojson.FeatureCollection
 import org.maplibre.spatialk.geojson.LineString
 import org.maplibre.spatialk.geojson.Point
 import org.meshtastic.core.ui.util.RangeTestHeatRaster
+import org.meshtastic.core.ui.util.RangeTestLatLng
 import org.meshtastic.core.ui.util.RangeTestMapData
 import org.meshtastic.core.ui.util.RangeTestMapPin
 import org.meshtastic.feature.map.maplibre.component.customRasterBasemaps
@@ -58,13 +61,15 @@ import org.maplibre.spatialk.geojson.Position as GeoPosition
 
 private val RangeTestTrackColor = Color(0xFF1E88E5)
 private val RangeTestReceiverColor = Color(0xFF1E88E5)
+private val RangeTestInspectedColor = Color(0xFF6A1B9A)
 private const val TRACK_OPACITY = 0.7f
 private const val PIN_LABEL_MAX = 12
 private const val ALPHA_SHIFT = 24
 
 /**
- * Range-test map on MapLibre (fdroid and desktop): the signal heatmap draped as an image (transparent wherever nothing
- * was measured), the receiver's route, and sender / receiver pins. No circles; all colouring happened in common code.
+ * Range-test map on MapLibre (fdroid and desktop): the signal heatmap or prediction layer draped as an image
+ * (transparent wherever there is no value), the receiver's route, sender / receiver pins and the inspected point. No
+ * circles; all colouring happened in common code. Taps go to [onMapTap] when it is set.
  */
 @Composable
 fun MapLibreRangeTestMap(
@@ -73,6 +78,7 @@ fun MapLibreRangeTestMap(
     customBasemaps: @Composable () -> List<org.meshtastic.feature.map.maplibre.style.Basemap.Raster> = {
         customRasterBasemaps()
     },
+    onMapTap: ((RangeTestLatLng) -> Unit)? = null,
 ) {
     val basemaps = rememberBasemapSelection(customBasemaps()) ?: return
     val center =
@@ -83,8 +89,10 @@ fun MapLibreRangeTestMap(
         rememberSecondaryMapState(basemaps, CameraPosition(center = center, zoom = DETAIL_ZOOM)) {
             data.heat?.let { HeatLayer(it) }
             TrackLayer(data)
+            RangeTestPointLayers(data.points)
             data.sender?.let { PinLayer("rangetest-sender", it, MapColors.DiscoveryUser) }
             data.receiver?.let { PinLayer("rangetest-receiver", it, RangeTestReceiverColor) }
+            data.inspected?.let { PinLayer("rangetest-inspected", it, RangeTestInspectedColor) }
         }
 
     // Frame once per session (keyed on the sender), not on every new sample — a live map that re-fits on each beacon
@@ -93,8 +101,9 @@ fun MapLibreRangeTestMap(
         positionsBoundingBox(data.boundsPoints.map { GeoPosition(longitude = it.longitude, latitude = it.latitude) })
     }
 
+    val interactions = remember(onMapTap) { onMapTap?.let(::tapInteractions) ?: SecondaryMapInteractions }
     Box(modifier = modifier) {
-        SecondaryMapSurface(mapState = mapState, basemaps = basemaps)
+        SecondaryMapSurface(mapState = mapState, basemaps = basemaps, interactions = interactions)
         SecondaryMapChrome(mapState = mapState, basemaps = basemaps)
     }
 }
@@ -180,4 +189,17 @@ private fun PinLayer(id: String, pin: RangeTestMapPin, color: Color) {
             )
         }
     MapChipLayer(id = id, source = source, chips = listOf(chip))
+}
+
+/** The secondary map's gestures plus a tap callback; Pass keeps the tap reaching the layers underneath. */
+private fun tapInteractions(onMapTap: (RangeTestLatLng) -> Unit) = MapInteractions {
+    camera { pitch { enabled = false } }
+    callbacks {
+        click {
+            onEvent { event ->
+                event.position?.let { onMapTap(RangeTestLatLng(it.latitude, it.longitude)) }
+                ClickResult.Pass
+            }
+        }
+    }
 }

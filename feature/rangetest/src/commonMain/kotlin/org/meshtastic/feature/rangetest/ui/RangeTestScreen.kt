@@ -35,6 +35,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,19 +48,23 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.jetbrains.compose.resources.stringResource
 import org.meshtastic.core.common.util.DateFormatter
 import org.meshtastic.core.database.entity.RangeTestSessionEntity
+import org.meshtastic.core.database.entity.isImported
 import org.meshtastic.core.database.entity.isSender
 import org.meshtastic.core.resources.Res
 import org.meshtastic.core.resources.range_test_delete_session
 import org.meshtastic.core.resources.range_test_history
+import org.meshtastic.core.resources.range_test_history_imported
 import org.meshtastic.core.resources.range_test_history_received_title
 import org.meshtastic.core.resources.range_test_history_sent_counts
 import org.meshtastic.core.resources.range_test_history_sent_title
 import org.meshtastic.core.resources.range_test_hub_intro
+import org.meshtastic.core.resources.range_test_import_file_button
 import org.meshtastic.core.resources.range_test_in_progress
 import org.meshtastic.core.resources.range_test_locked_title
 import org.meshtastic.core.resources.range_test_new_test
 import org.meshtastic.core.resources.range_test_no_sessions
 import org.meshtastic.core.resources.range_test_open
+import org.meshtastic.core.resources.range_test_open_dashboard
 import org.meshtastic.core.resources.range_test_open_map
 import org.meshtastic.core.resources.range_test_received
 import org.meshtastic.core.resources.range_test_recording_to
@@ -67,6 +72,7 @@ import org.meshtastic.core.resources.range_test_sending_done
 import org.meshtastic.core.resources.range_test_sending_status
 import org.meshtastic.core.resources.range_test_sent
 import org.meshtastic.core.resources.range_test_target_all
+import org.meshtastic.core.ui.icon.BarChart
 import org.meshtastic.core.ui.icon.CellTower
 import org.meshtastic.core.ui.icon.Delete
 import org.meshtastic.core.ui.icon.Distance
@@ -74,6 +80,8 @@ import org.meshtastic.core.ui.icon.Map
 import org.meshtastic.core.ui.icon.MeshtasticIcons
 import org.meshtastic.core.ui.icon.NearMe
 import org.meshtastic.core.ui.icon.PlayArrow
+import org.meshtastic.core.ui.icon.Upload
+import org.meshtastic.core.ui.util.rememberOpenFileLauncher
 import org.meshtastic.feature.rangetest.RangeTestRecorderState
 import org.meshtastic.feature.rangetest.RangeTestSenderState
 import org.meshtastic.feature.rangetest.RangeTestViewModel
@@ -92,6 +100,8 @@ fun RangeTestScreen(
     onOpenSender: () -> Unit,
     onOpenReceiver: () -> Unit,
     onOpenMap: (Long) -> Unit,
+    onOpenDashboard: (Long) -> Unit,
+    onImportFile: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val recorder by viewModel.recorderState.collectAsStateWithLifecycle()
@@ -133,34 +143,53 @@ fun RangeTestScreen(
                     Text(stringResource(Res.string.range_test_new_test))
                 }
             }
-            item {
-                Column(Modifier.widthIn(max = CONTENT_MAX_WIDTH).fillMaxWidth()) {
-                    HorizontalDivider()
-                    Text(
-                        stringResource(Res.string.range_test_history),
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(top = 12.dp),
-                    )
-                    if (sessions.isEmpty()) {
-                        Text(
-                            stringResource(Res.string.range_test_no_sessions),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 8.dp),
-                        )
-                    }
-                }
-            }
+            item { ImportButton(onImportFile, Modifier.widthIn(max = CONTENT_MAX_WIDTH)) }
+            item { HistoryHeader(sessions.isEmpty(), Modifier.widthIn(max = CONTENT_MAX_WIDTH)) }
             items(sessions, key = { it.id }) { session ->
                 SessionRow(
                     session = session,
                     recording = session.id == recorder.sessionId,
                     onOpen = { onOpenMap(session.id) },
+                    onDashboard = { onOpenDashboard(session.id) },
                     onDelete = { viewModel.deleteSession(session.id) },
                     modifier = Modifier.widthIn(max = CONTENT_MAX_WIDTH),
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun HistoryHeader(empty: Boolean, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth()) {
+        HorizontalDivider()
+        Text(
+            stringResource(Res.string.range_test_history),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(top = 12.dp),
+        )
+        if (empty) {
+            Text(
+                stringResource(Res.string.range_test_no_sessions),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ImportButton(onImportFile: (String) -> Unit, modifier: Modifier = Modifier) {
+    val pickFile = rememberOpenFileLauncher { uri -> uri?.let { onImportFile(it.toString()) } }
+    OutlinedButton(
+        // CSV and KML have no reliable MIME type across pickers; the content decides the format.
+        onClick = { pickFile("*/*") },
+        modifier = modifier.fillMaxWidth().heightIn(min = 48.dp),
+    ) {
+        Icon(MeshtasticIcons.Upload, contentDescription = null, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.size(8.dp))
+        Text(stringResource(Res.string.range_test_import_file_button))
     }
 }
 
@@ -208,6 +237,7 @@ private fun SessionRow(
     session: RangeTestSessionEntity,
     recording: Boolean,
     onOpen: () -> Unit,
+    onDashboard: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -221,8 +251,16 @@ private fun SessionRow(
             Text(sessionTitle(session), style = MaterialTheme.typography.titleSmall)
             val ended = session.endedAt
             Text(
-                DateFormatter.formatDateTimeShort(session.startedAt) +
-                    if (ended == null) " · " + stringResource(Res.string.range_test_in_progress) else "",
+                if (session.isImported) {
+                    // An untimed (KML) import has no measurement time: the date shown is the import's.
+                    stringResource(
+                        Res.string.range_test_history_imported,
+                        DateFormatter.formatDateTimeShort(session.startedAt),
+                    )
+                } else {
+                    DateFormatter.formatDateTimeShort(session.startedAt) +
+                        if (ended == null) " · " + stringResource(Res.string.range_test_in_progress) else ""
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -240,6 +278,12 @@ private fun SessionRow(
             }
         }
         if (!session.isSender) {
+            IconButton(onClick = onDashboard) {
+                Icon(
+                    MeshtasticIcons.BarChart,
+                    contentDescription = stringResource(Res.string.range_test_open_dashboard),
+                )
+            }
             IconButton(onClick = onOpen) {
                 Icon(MeshtasticIcons.Map, contentDescription = stringResource(Res.string.range_test_open_map))
             }

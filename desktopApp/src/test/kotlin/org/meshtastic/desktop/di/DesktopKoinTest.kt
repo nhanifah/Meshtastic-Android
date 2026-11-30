@@ -58,6 +58,14 @@ class DesktopKoinTest {
                     // declared as known types even though they're never resolved from the graph.
                     BleLogLevel::class,
                     BleLogFormat::class,
+                    okio.Path::class,
+                    okio.FileSystem::class,
+                    // The range-test import repository and the prediction terrain/OSM sources are built by
+                    // provider functions; Koin Verify still introspects their constructors (clock lambda, okio
+                    // storage, tile store, dataset cache).
+                    Function0::class,
+                    org.meshtastic.feature.map.terrain.TerrainTileStore::class,
+                    org.meshtastic.core.rfsim.geodata.DatasetCache::class,
                 ),
             )
     }

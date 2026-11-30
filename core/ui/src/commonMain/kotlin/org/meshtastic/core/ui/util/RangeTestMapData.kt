@@ -23,6 +23,28 @@ data class RangeTestLatLng(val latitude: Double, val longitude: Double)
 data class RangeTestMapPin(val latitude: Double, val longitude: Double, val label: String)
 
 /**
+ * What one measurement-map point stands for; each class has its own symbol so it never relies on colour alone:
+ * - [DIRECT]: a beacon received over the direct link (hops 0): a filled dot in its signal colour;
+ * - [RELAYED]: received after one or more relays: a filled dot with a thick dark ring;
+ * - [UNKNOWN_HOPS]: received, but the hop count is unknown (old firmware, KML without hops): a dot with a light ring;
+ * - [MISSED]: a beacon that never arrived (packet loss): a hollow ring, no fill.
+ */
+enum class RangeTestPointClass {
+    DIRECT,
+    RELAYED,
+    UNKNOWN_HOPS,
+    MISSED,
+}
+
+/** One observation on the measurement map; [argb] is its signal-band colour (the loss colour for [MISSED]). */
+data class RangeTestMapPoint(
+    val latitude: Double,
+    val longitude: Double,
+    val pointClass: RangeTestPointClass,
+    val argb: Int,
+)
+
+/**
  * The signal heatmap as a ready-to-drape image: [pixels] holds [width] × [height] ARGB values, row by row from the
  * north-west corner, covering the box [south]..[north] × [west]..[east]. Colour is the interpolated signal level, and
  * pixels far from any measurement are fully transparent.
@@ -46,14 +68,18 @@ class RangeTestHeatRaster(
 }
 
 /**
- * Everything a range-test map draws: the signal heatmap, the optional route, and two pins. No circles or rings: the
- * heatmap alone shows where the signal is strong or weak.
+ * Everything a range-test map draws: the signal heatmap (or a prediction layer) or the individual measurement [points],
+ * the optional route, two pins and the inspected point. The heatmap view draws no circles; the points view draws one
+ * symbol per observation (see [RangeTestPointClass]).
  */
 data class RangeTestMapData(
     val heat: RangeTestHeatRaster? = null,
+    val points: List<RangeTestMapPoint> = emptyList(),
     val track: List<RangeTestLatLng> = emptyList(),
     val sender: RangeTestMapPin? = null,
     val receiver: RangeTestMapPin? = null,
+    /** The point the user tapped to inspect a prediction; never framed by the camera. */
+    val inspected: RangeTestMapPin? = null,
 ) {
     /** Points the camera should frame on first show. */
     val boundsPoints: List<RangeTestLatLng>
@@ -63,6 +89,7 @@ data class RangeTestMapData(
                 add(RangeTestLatLng(it.north, it.east))
             }
             addAll(track)
+            points.forEach { add(RangeTestLatLng(it.latitude, it.longitude)) }
             sender?.let { add(RangeTestLatLng(it.latitude, it.longitude)) }
             receiver?.let { add(RangeTestLatLng(it.latitude, it.longitude)) }
         }

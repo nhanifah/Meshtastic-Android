@@ -92,6 +92,7 @@ include(
     ":core:codec2",
     ":core:codec2-jni",
     ":core:common",
+    ":core:rfsim",
     ":core:data",
     ":core:database",
     ":core:datastore",

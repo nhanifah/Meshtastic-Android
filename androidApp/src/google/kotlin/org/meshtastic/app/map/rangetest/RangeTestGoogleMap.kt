@@ -43,6 +43,7 @@ import com.google.maps.android.compose.rememberCameraPositionState
 import com.google.maps.android.compose.rememberUpdatedMarkerState
 import org.meshtastic.app.map.discovery.DiscoveryMarkerChip
 import org.meshtastic.core.ui.util.RangeTestHeatRaster
+import org.meshtastic.core.ui.util.RangeTestLatLng
 import org.meshtastic.core.ui.util.RangeTestMapData
 
 private const val DEFAULT_ZOOM = 14f
@@ -51,13 +52,19 @@ private const val BOUNDS_PADDING_PX = 120
 private val SenderColor = Color(0xFFFF9800)
 private val ReceiverColor = Color(0xFF1E88E5)
 private val TrackColor = Color(0xFF1E88E5).copy(alpha = 0.7f)
+private val InspectedColor = Color(0xFF6A1B9A)
 
 /**
- * Google Maps renderer for the range-test map: the signal heatmap draped as a ground overlay (already transparent where
- * nothing was measured), the receiver's route, and sender / receiver pins. No circles.
+ * Google Maps renderer for the range-test map: the signal heatmap or prediction layer draped as a ground overlay
+ * (already transparent where there is no value), the receiver's route, sender / receiver pins and the inspected point.
+ * Taps go to [onMapTap] when it is set.
  */
 @Composable
-fun RangeTestGoogleMap(data: RangeTestMapData, modifier: Modifier = Modifier) {
+fun RangeTestGoogleMap(
+    data: RangeTestMapData,
+    modifier: Modifier = Modifier,
+    onMapTap: ((RangeTestLatLng) -> Unit)? = null,
+) {
     val dark = isSystemInDarkTheme()
     val start = data.boundsPoints.firstOrNull()?.let { LatLng(it.latitude, it.longitude) } ?: LatLng(0.0, 0.0)
     val cameraState = rememberCameraPositionState { position = CameraPosition.fromLatLngZoom(start, DEFAULT_ZOOM) }
@@ -75,8 +82,10 @@ fun RangeTestGoogleMap(data: RangeTestMapData, modifier: Modifier = Modifier) {
             myLocationButtonEnabled = false,
         ),
         cameraPositionState = cameraState,
+        onMapClick = { latLng -> onMapTap?.invoke(RangeTestLatLng(latLng.latitude, latLng.longitude)) },
     ) {
         data.heat?.let { HeatOverlay(it) }
+        RangeTestGooglePoints(data.points)
         RouteAndPins(data)
     }
 }
@@ -123,6 +132,17 @@ private fun RouteAndPins(data: RangeTestMapData) {
             title = sender.label,
         ) {
             DiscoveryMarkerChip(label = sender.label, color = SenderColor)
+        }
+    }
+    data.inspected?.let { pin ->
+        MarkerComposable(
+            pin.label,
+            pin.latitude,
+            pin.longitude,
+            state = rememberUpdatedMarkerState(position = LatLng(pin.latitude, pin.longitude)),
+            title = pin.label,
+        ) {
+            DiscoveryMarkerChip(label = pin.label, color = InspectedColor)
         }
     }
     data.receiver?.let { receiver ->
