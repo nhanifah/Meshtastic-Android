@@ -18,6 +18,7 @@
 
 package org.meshtastic.core.ui.component
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -51,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.DrawableResource
@@ -558,5 +560,26 @@ fun PreviewAllSecurityIconsWithDialog() {
             }
             showHelpDialogFor?.let { SecurityHelpDialog(securityState = it, onDismiss = { showHelpDialogFor = null }) }
         }
+    }
+}
+
+/**
+ * A small inline lock for dense rows such as WhatsApp Mode's chat list: no badge and no 48 dp button frame, and a
+ * secure channel takes [secureTint] so only an insecure one stands out. Tapping it still opens the security help.
+ */
+@Composable
+fun SecurityIconCompact(channelSet: ChannelSet, channelIndex: Int, secureTint: Color, modifier: Modifier = Modifier) {
+    val channel = channelSet.getChannel(channelIndex) ?: return
+    val state = determineSecurityState(channel.isLowEntropyKey, channel.isPreciseLocation, channel.isMqttEnabled)
+    var showHelpDialog by rememberSaveable { mutableStateOf(false) }
+    Icon(
+        imageVector = vectorResource(state.icon),
+        contentDescription =
+        stringResource(Res.string.security_icon_description) + " " + stringResource(state.descriptionResId),
+        tint = if (state == SecurityState.SECURE) secureTint else state.color(),
+        modifier = modifier.clickable(role = Role.Button) { showHelpDialog = true },
+    )
+    if (showHelpDialog) {
+        SecurityHelpDialog(securityState = state, onDismiss = { showHelpDialog = false })
     }
 }

@@ -168,6 +168,9 @@ class UIViewModel(
 
     val theme: StateFlow<Int> = uiPrefs.theme
 
+    /** WhatsApp Mode (Settings → Appearance), which also restyles the Messages tab's unread badge. */
+    val whatsappMode: StateFlow<Boolean> = uiPrefs.whatsappMode
+
     /** Opt-out for applying an event edition's ambient theme (accent + typeface) app-wide. */
     val eventThemeEnabled: StateFlow<Boolean> = uiPrefs.eventThemeEnabled
 

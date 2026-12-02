@@ -45,6 +45,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.Flow
 import org.jetbrains.compose.resources.stringResource
@@ -64,6 +65,8 @@ import org.meshtastic.core.resources.disconnected
 import org.meshtastic.core.resources.node_restarting
 import org.meshtastic.core.resources.reconnecting
 import org.meshtastic.core.ui.navigation.icon
+import org.meshtastic.core.ui.theme.WhatsappColors
+import org.meshtastic.core.ui.theme.whatsappColorsOrNull
 import org.meshtastic.core.ui.viewmodel.UIViewModel
 
 /**
@@ -84,6 +87,8 @@ fun MeshtasticNavigationSuite(
     val nodeRestartExpected by uiViewModel.nodeRestartExpected.collectAsStateWithLifecycle()
     val watchdogReconnectInFlight by uiViewModel.watchdogReconnectInFlight.collectAsStateWithLifecycle()
     val unreadMessageCount by uiViewModel.unreadMessageCount.collectAsStateWithLifecycle()
+    val whatsappMode by uiViewModel.whatsappMode.collectAsStateWithLifecycle()
+    val whatsappColors = whatsappColorsOrNull(whatsappMode)
     val selectedDevice by uiViewModel.currentDeviceAddressFlow.collectAsStateWithLifecycle()
 
     val adaptiveInfo = currentWindowAdaptiveInfoV2()
@@ -111,6 +116,7 @@ fun MeshtasticNavigationSuite(
                             nodeRestartExpected = nodeRestartExpected,
                             watchdogReconnectInFlight = watchdogReconnectInFlight,
                             unreadMessageCount = unreadMessageCount,
+                            whatsappColors = whatsappColors,
                             selectedDevice = selectedDevice,
                             meshActivityFlow = uiViewModel.meshActivity,
                         )
@@ -184,6 +190,7 @@ private fun NavigationIconContent(
     isSelected: Boolean,
     connectionState: ConnectionState,
     unreadMessageCount: Int,
+    whatsappColors: WhatsappColors?,
     selectedDevice: String?,
     meshActivityFlow: Flow<MeshActivity>,
     nodeRestartExpected: Boolean = false,
@@ -236,7 +243,11 @@ private fun NavigationIconContent(
                             enter = scaleIn() + fadeIn(),
                             exit = scaleOut() + fadeOut(),
                         ) {
-                            Badge { Text(lastNonZeroCount.toString()) }
+                            if (whatsappColors != null) {
+                                WhatsappCountBadge(count = lastNonZeroCount, colors = whatsappColors, diameter = 18.dp)
+                            } else {
+                                Badge { Text(lastNonZeroCount.toString()) }
+                            }
                         }
                     }
                 },

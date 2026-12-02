@@ -63,6 +63,8 @@ import org.meshtastic.core.resources.archived_channel
 import org.meshtastic.core.resources.contact_draft_prefix
 import org.meshtastic.core.resources.contact_pinned
 import org.meshtastic.core.ui.component.SecurityIcon
+import org.meshtastic.core.ui.component.SecurityIconCompact
+import org.meshtastic.core.ui.component.WhatsappCountBadge
 import org.meshtastic.core.ui.icon.Check
 import org.meshtastic.core.ui.icon.Groups
 import org.meshtastic.core.ui.icon.History
@@ -271,27 +273,34 @@ private fun WhatsappContactRow(
         }
         Column(modifier = Modifier.weight(1f).padding(start = 14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = contact.longName,
-                    modifier = Modifier.weight(1f),
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    overflow = TextOverflow.Ellipsis,
-                    maxLines = 1,
-                )
-                val isBroadcast =
-                    with(contact.contactKey) { getOrNull(1) == '^' || endsWith("^all") || endsWith("^broadcast") }
-                if (contact.isRetired) {
-                    Icon(
-                        imageVector = MeshtasticIcons.History,
-                        contentDescription = stringResource(Res.string.archived_channel),
-                        tint = colors.metaText,
-                        modifier = Modifier.padding(start = 4.dp).size(14.dp),
+                Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = contact.longName,
+                        modifier = Modifier.weight(1f, fill = false),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        overflow = TextOverflow.Ellipsis,
+                        maxLines = 1,
                     )
-                } else if (isBroadcast && channels != null) {
-                    ContactKey(contact.contactKey).channelOrNull?.let { index ->
-                        Box(Modifier.padding(start = 4.dp).size(18.dp)) { SecurityIcon(channels, index) }
+                    val isBroadcast =
+                        with(contact.contactKey) { getOrNull(1) == '^' || endsWith("^all") || endsWith("^broadcast") }
+                    if (contact.isRetired) {
+                        Icon(
+                            imageVector = MeshtasticIcons.History,
+                            contentDescription = stringResource(Res.string.archived_channel),
+                            tint = colors.metaText,
+                            modifier = Modifier.padding(start = 6.dp).size(15.dp),
+                        )
+                    } else if (isBroadcast && channels != null) {
+                        ContactKey(contact.contactKey).channelOrNull?.let { index ->
+                            SecurityIconCompact(
+                                channelSet = channels,
+                                channelIndex = index,
+                                secureTint = colors.metaText,
+                                modifier = Modifier.padding(start = 6.dp).size(15.dp),
+                            )
+                        }
                     }
                 }
                 Text(
@@ -343,23 +352,10 @@ private fun WhatsappContactRow(
                     )
                 }
                 if (hasUnread) {
-                    Text(
-                        text =
-                        if (contact.unreadCount > UNREAD_MESSAGE_LIMIT) {
-                            "$UNREAD_MESSAGE_LIMIT+"
-                        } else {
-                            contact.unreadCount.toString()
-                        },
-                        modifier =
-                        Modifier.padding(start = 6.dp)
-                            .background(colors.unreadBadge, shape = CircleShape)
-                            .defaultMinSize(minWidth = 20.dp)
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                        textAlign = TextAlign.Center,
-                        color = colors.onUnreadBadge,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
+                    WhatsappCountBadge(
+                        count = contact.unreadCount,
+                        colors = colors,
+                        modifier = Modifier.padding(start = 6.dp),
                     )
                 }
             }
