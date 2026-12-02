@@ -59,6 +59,11 @@ data class WhatsappColors(
     val composerField: Color,
     val quoteBackground: Color,
     val selectedOverlay: Color,
+    val chip: Color,
+    val chipSelected: Color,
+    val onChipSelected: Color,
+    val avatarDefault: Color,
+    val onAvatarDefault: Color,
     val senderNames: List<Color>,
 ) {
     /** A stable per-sender name color, as in a group chat. */
@@ -85,6 +90,11 @@ data class WhatsappColors(
                 composerField = Color(0xFFFFFFFF),
                 quoteBackground = Color(0x0D0B141A),
                 selectedOverlay = Color(0x3353BDEB),
+                chip = Color(0xFFF0F2F5),
+                chipSelected = Color(0xFFD9FDD3),
+                onChipSelected = Color(0xFF15603E),
+                avatarDefault = Color(0xFFDFE5E7),
+                onAvatarDefault = Color(0xFFFFFFFF),
                 senderNames =
                 listOf(
                     Color(0xFF1F7AEC),
@@ -118,6 +128,11 @@ data class WhatsappColors(
                 composerField = Color(0xFF202C33),
                 quoteBackground = Color(0x33000000),
                 selectedOverlay = Color(0x3353BDEB),
+                chip = Color(0xFF202C33),
+                chipSelected = Color(0xFF103529),
+                onChipSelected = Color(0xFFD9FDD3),
+                avatarDefault = Color(0xFF6A7175),
+                onAvatarDefault = Color(0xFFCFD4D6),
                 senderNames =
                 listOf(
                     Color(0xFF53BDEB),

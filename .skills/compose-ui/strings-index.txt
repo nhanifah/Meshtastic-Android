@@ -2725,8 +2725,13 @@ website
 weight
 what_is_meshtastic
 what_is_meshtastic_description
+### WHATSAPP ###
 whatsapp_chat_today
 whatsapp_chat_yesterday
+whatsapp_filter_all
+whatsapp_filter_empty
+whatsapp_filter_groups
+whatsapp_filter_unread
 whatsapp_mode
 whatsapp_mode_summary
 ### WIDGET ###

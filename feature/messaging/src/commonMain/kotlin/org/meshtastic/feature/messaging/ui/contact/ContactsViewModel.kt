@@ -265,3 +265,29 @@ internal fun previewOf(packet: DataPacket, voiceNoteLabel: String): String? = wh
     PortNum.AUDIO_APP.value -> "\uD83C\uDFA4 $voiceNoteLabel"
     else -> packet.text
 }
+
+/** The chips above WhatsApp Mode's single chat list. */
+enum class WhatsappChatFilter {
+    All,
+    Unread,
+    Groups,
+}
+
+/**
+ * WhatsApp Mode's chat list: channels and DMs in one list, pinned chats first, then newest message first, the way
+ * WhatsApp orders its chats. Channels that have never carried a message sink to the bottom in slot order.
+ */
+fun whatsappChatList(contacts: List<Contact>, filter: WhatsappChatFilter = WhatsappChatFilter.All): List<Contact> =
+    contacts
+        .filter {
+            when (filter) {
+                WhatsappChatFilter.All -> true
+                WhatsappChatFilter.Unread -> it.unreadCount > 0
+                WhatsappChatFilter.Groups -> it.section() == ContactSection.CHANNELS
+            }
+        }
+        .sortedWith(
+            compareByDescending<Contact> { it.isPinned }
+                .thenByDescending { it.lastMessageTime ?: Long.MIN_VALUE }
+                .thenBy { ContactKey(it.contactKey).channelOrNull ?: Int.MAX_VALUE },
+        )

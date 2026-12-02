@@ -18,6 +18,7 @@ package org.meshtastic.feature.messaging.ui.contact
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,7 +29,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -67,6 +71,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
@@ -123,6 +128,10 @@ import org.meshtastic.core.resources.undo
 import org.meshtastic.core.resources.unmute
 import org.meshtastic.core.resources.unmute_selected
 import org.meshtastic.core.resources.unpin_selected
+import org.meshtastic.core.resources.whatsapp_filter_all
+import org.meshtastic.core.resources.whatsapp_filter_empty
+import org.meshtastic.core.resources.whatsapp_filter_groups
+import org.meshtastic.core.resources.whatsapp_filter_unread
 import org.meshtastic.core.ui.component.MainAppBar
 import org.meshtastic.core.ui.component.MeshtasticDialog
 import org.meshtastic.core.ui.component.MeshtasticImportFAB
@@ -142,6 +151,7 @@ import org.meshtastic.core.ui.icon.SelectAll
 import org.meshtastic.core.ui.icon.VolumeMute
 import org.meshtastic.core.ui.icon.VolumeUp
 import org.meshtastic.core.ui.theme.LocalWhatsappColors
+import org.meshtastic.core.ui.theme.WhatsappColors
 import org.meshtastic.core.ui.theme.whatsappColorsOrNull
 import org.meshtastic.core.ui.util.parseDeepLinkOrInvalid
 import org.meshtastic.core.ui.util.rememberShowToastResource
@@ -577,6 +587,25 @@ private fun ContactListView(
     channels: ChannelSet? = null,
 ) {
     val haptic = LocalHapticFeedback.current
+    val whatsapp = LocalWhatsappColors.current
+    if (whatsapp != null) {
+        WhatsappChatListView(
+            contacts = contacts,
+            colors = whatsapp,
+            selectedList = selectedList,
+            activeContactKey = activeContactKey,
+            onClick = onClick,
+            onLongClick = onLongClick,
+            onNodeChipClick = onNodeChipClick,
+            onSwipeMute = onSwipeMute,
+            onSwipeDelete = onSwipeDelete,
+            listState = listState,
+            channels = channels,
+            haptic = haptic,
+            modifier = modifier,
+        )
+        return
+    }
     val (channelContacts, dmContacts) =
         remember(contacts) {
             val (channelPart, dmPart) = contacts.partition { it.section() == ContactSection.CHANNELS }
@@ -626,6 +655,91 @@ private fun ContactListView(
             channels = channels,
             haptic = haptic,
         )
+    }
+}
+
+/** WhatsApp Mode's chat list: filter chips, then channels and DMs together, newest first. */
+@Suppress("LongMethod", "LongParameterList")
+@Composable
+private fun WhatsappChatListView(
+    contacts: List<Contact>,
+    colors: WhatsappColors,
+    selectedList: List<String>,
+    activeContactKey: String?,
+    onClick: (Contact) -> Unit,
+    onLongClick: (Contact) -> Unit,
+    onNodeChipClick: (Contact) -> Unit,
+    onSwipeMute: (Contact) -> Unit,
+    onSwipeDelete: (Contact) -> Unit,
+    listState: LazyListState,
+    channels: ChannelSet?,
+    haptic: HapticFeedback,
+    modifier: Modifier = Modifier,
+) {
+    var filter by rememberSaveable { mutableStateOf(WhatsappChatFilter.All) }
+    val chats = remember(contacts, filter) { whatsappChatList(contacts, filter) }
+    LazyColumn(state = listState, modifier = modifier.fillMaxSize()) {
+        item(key = "whatsapp_filters") {
+            Row(
+                modifier =
+                Modifier.fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                WhatsappChatFilter.entries.forEach { option ->
+                    val label =
+                        when (option) {
+                            WhatsappChatFilter.All -> stringResource(Res.string.whatsapp_filter_all)
+                            WhatsappChatFilter.Unread -> stringResource(Res.string.whatsapp_filter_unread)
+                            WhatsappChatFilter.Groups -> stringResource(Res.string.whatsapp_filter_groups)
+                        }
+                    val chosen = option == filter
+                    Text(
+                        text = label,
+                        modifier =
+                        Modifier.clip(CircleShape)
+                            .background(if (chosen) colors.chipSelected else colors.chip)
+                            .selectable(selected = chosen, role = Role.Tab, onClick = { filter = option })
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                        color = if (chosen) colors.onChipSelected else colors.metaText,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
+        }
+        if (chats.isEmpty()) {
+            item(key = "whatsapp_empty") {
+                Text(
+                    text = stringResource(Res.string.whatsapp_filter_empty),
+                    modifier = Modifier.fillMaxWidth().padding(32.dp),
+                    color = colors.metaText,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+        items(count = chats.size, key = { index -> chats[index].contactKey }) { index ->
+            val contact = chats[index]
+            SwipeableContactRow(
+                contact = contact,
+                enabled = selectedList.isEmpty(),
+                onMute = { onSwipeMute(contact) },
+                onDelete = { onSwipeDelete(contact) },
+            ) {
+                ContactItem(
+                    contact = contact,
+                    selected = selectedList.contains(contact.contactKey),
+                    isActive = contact.contactKey == activeContactKey,
+                    onClick = { onClick(contact) },
+                    onLongClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongClick(contact)
+                    },
+                    onNodeChipClick = { onNodeChipClick(contact) },
+                    channels = channels,
+                )
+            }
+        }
     }
 }
 

@@ -64,6 +64,7 @@ import org.meshtastic.core.resources.contact_draft_prefix
 import org.meshtastic.core.resources.contact_pinned
 import org.meshtastic.core.ui.component.SecurityIcon
 import org.meshtastic.core.ui.icon.Check
+import org.meshtastic.core.ui.icon.Groups
 import org.meshtastic.core.ui.icon.History
 import org.meshtastic.core.ui.icon.Keep
 import org.meshtastic.core.ui.icon.MeshtasticIcons
@@ -233,8 +234,9 @@ private fun WhatsappContactRow(
             .semantics { contentDescription = contact.shortName },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val avatarBackground = contact.nodeColors?.let { Color(it.second) } ?: colors.accent
-        val avatarText = contact.nodeColors?.let { Color(it.first) } ?: colors.onAccent
+        val isChannel = contact.nodeColors == null
+        val avatarBackground = contact.nodeColors?.let { Color(it.second) } ?: colors.avatarDefault
+        val avatarText = contact.nodeColors?.let { Color(it.first) } ?: colors.onAvatarDefault
         Box(
             modifier =
             Modifier.size(48.dp)
@@ -249,6 +251,13 @@ private fun WhatsappContactRow(
                     contentDescription = null,
                     tint = avatarText,
                     modifier = Modifier.size(24.dp),
+                )
+            } else if (isChannel) {
+                Icon(
+                    MeshtasticIcons.Groups,
+                    contentDescription = null,
+                    tint = avatarText,
+                    modifier = Modifier.size(30.dp),
                 )
             } else {
                 Text(

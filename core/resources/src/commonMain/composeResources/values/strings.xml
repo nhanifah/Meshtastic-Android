@@ -2800,8 +2800,13 @@
     <string name="weight">Weight</string>
     <string name="what_is_meshtastic">What is Meshtastic?</string>
     <string name="what_is_meshtastic_description">An open source, off-grid, decentralized, mesh network that runs on affordable, low-power radios.</string>
+    <!-- WHATSAPP -->
     <string name="whatsapp_chat_today">Today</string>
     <string name="whatsapp_chat_yesterday">Yesterday</string>
+    <string name="whatsapp_filter_all">All</string>
+    <string name="whatsapp_filter_empty">No chats here</string>
+    <string name="whatsapp_filter_groups">Groups</string>
+    <string name="whatsapp_filter_unread">Unread</string>
     <string name="whatsapp_mode">WhatsApp Mode</string>
     <string name="whatsapp_mode_summary">Chat bubbles, ticks and colors styled like WhatsApp</string>
     <!-- WIDGET -->
