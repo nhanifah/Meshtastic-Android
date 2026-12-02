@@ -45,6 +45,8 @@ import org.meshtastic.core.ui.theme.AppTheme
 internal fun ColumnScope.AppearanceSettingsContent(
     showFullMessageTimestamps: Boolean,
     onShowFullMessageTimestampsChange: (Boolean) -> Unit,
+    whatsappMode: Boolean,
+    onWhatsappModeChange: (Boolean) -> Unit,
     onShowLanguagePicker: () -> Unit,
     onShowThemePicker: () -> Unit,
     unitsSummary: String,
@@ -93,6 +95,8 @@ internal fun ColumnScope.AppearanceSettingsContent(
         checked = showFullMessageTimestamps,
         onCheckedChange = onShowFullMessageTimestampsChange,
     )
+
+    WhatsappModeSetting(checked = whatsappMode, onCheckedChange = onWhatsappModeChange)
 }
 
 @Preview(showBackground = true)
@@ -103,6 +107,8 @@ fun AppearanceSectionPreview() {
             AppearanceSettingsContent(
                 showFullMessageTimestamps = false,
                 onShowFullMessageTimestampsChange = {},
+                whatsappMode = false,
+                onWhatsappModeChange = {},
                 onShowLanguagePicker = {},
                 onShowThemePicker = {},
                 unitsSummary = "System default",

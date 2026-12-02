@@ -140,6 +140,12 @@ class FakeUiPrefs : UiPrefs {
         showFullMessageTimestamps.value = show
     }
 
+    override val whatsappMode = MutableStateFlow(false)
+
+    override fun setWhatsappMode(enabled: Boolean) {
+        whatsappMode.value = enabled
+    }
+
     override val eventThemeEnabled = MutableStateFlow(true)
 
     override fun setEventThemeEnabled(enabled: Boolean) {

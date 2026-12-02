@@ -38,6 +38,7 @@ import org.meshtastic.core.repository.ConnectionStateProvider
 import org.meshtastic.core.repository.PacketRepository
 import org.meshtastic.core.repository.RadioConfigRepository
 import org.meshtastic.core.testing.FakeNodeRepository
+import org.meshtastic.core.testing.FakeUiPrefs
 import org.meshtastic.core.ui.util.SnackbarManager
 import org.meshtastic.proto.ChannelSet
 import org.meshtastic.proto.User
@@ -75,6 +76,7 @@ class ContactsViewModelTest {
                 snackbarManager = SnackbarManager(),
                 radioConfigRepository = radioConfigRepository,
                 connectionStateProvider = connectionStateProvider,
+                uiPrefs = FakeUiPrefs(),
             )
     }
 
@@ -102,6 +104,7 @@ class ContactsViewModelTest {
                 SnackbarManager(),
                 radioConfigRepository,
                 connectionStateProvider,
+                FakeUiPrefs(),
             )
 
         viewModel.unreadCountTotal.test {
@@ -137,6 +140,7 @@ class ContactsViewModelTest {
                 SnackbarManager(),
                 radioConfigRepository,
                 connectionStateProvider,
+                FakeUiPrefs(),
             )
 
         viewModel.collapsedSections.test {
@@ -190,6 +194,7 @@ class ContactsViewModelTest {
                 SnackbarManager(),
                 radioConfigRepository,
                 connectionStateProvider,
+                FakeUiPrefs(),
             )
 
         viewModel.contactList.test {

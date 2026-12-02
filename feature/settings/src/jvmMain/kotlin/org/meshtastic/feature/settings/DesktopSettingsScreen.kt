@@ -92,6 +92,7 @@ import org.meshtastic.feature.settings.component.RadioAdminAppBar
 import org.meshtastic.feature.settings.component.ThemePickerDialog
 import org.meshtastic.feature.settings.component.UnitsOption
 import org.meshtastic.feature.settings.component.UnitsPickerDialog
+import org.meshtastic.feature.settings.component.WhatsappModeSetting
 import org.meshtastic.feature.settings.navigation.ConfigRoute
 import org.meshtastic.feature.settings.navigation.ModuleRoute
 import org.meshtastic.feature.settings.radio.RadioConfigItemList
@@ -124,6 +125,7 @@ fun DesktopSettingsScreen(
     val cacheLimit by settingsViewModel.dbCacheLimit.collectAsStateWithLifecycle()
     val isOtaCapable by settingsViewModel.isOtaCapable.collectAsStateWithLifecycle()
     val showFullMessageTimestamps by settingsViewModel.showFullMessageTimestamps.collectAsStateWithLifecycle()
+    val whatsappMode by settingsViewModel.whatsappMode.collectAsStateWithLifecycle()
 
     var showThemePickerDialog by remember { mutableStateOf(false) }
     var showLanguagePickerDialog by remember { mutableStateOf(false) }
@@ -238,6 +240,11 @@ fun DesktopSettingsScreen(
                     FullMessageTimestampsSetting(
                         checked = showFullMessageTimestamps,
                         onCheckedChange = settingsViewModel::setShowFullMessageTimestamps,
+                    )
+
+                    WhatsappModeSetting(
+                        checked = whatsappMode,
+                        onCheckedChange = settingsViewModel::setWhatsappMode,
                     )
 
                     HomoglyphSetting(

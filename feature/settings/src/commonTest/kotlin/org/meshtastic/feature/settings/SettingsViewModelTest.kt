@@ -244,6 +244,13 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun `setWhatsappMode updates prefs`() = runTest {
+        viewModel.setWhatsappMode(true)
+
+        appPreferences.ui.whatsappMode.value shouldBe true
+    }
+
+    @Test
     fun `setLocale updates prefs`() = runTest {
         viewModel.setLocale("fr")
         appPreferences.ui.locale.value shouldBe "fr"

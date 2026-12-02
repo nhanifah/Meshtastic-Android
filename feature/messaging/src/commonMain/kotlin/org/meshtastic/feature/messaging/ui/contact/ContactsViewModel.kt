@@ -39,6 +39,7 @@ import org.meshtastic.core.repository.ConnectionStateProvider
 import org.meshtastic.core.repository.NodeRepository
 import org.meshtastic.core.repository.PacketRepository
 import org.meshtastic.core.repository.RadioConfigRepository
+import org.meshtastic.core.repository.UiPrefs
 import org.meshtastic.core.resources.Res
 import org.meshtastic.core.resources.voice_note
 import org.meshtastic.core.ui.util.SnackbarManager
@@ -56,8 +57,12 @@ class ContactsViewModel(
     private val snackbarManager: SnackbarManager,
     radioConfigRepository: RadioConfigRepository,
     connectionStateProvider: ConnectionStateProvider,
+    uiPrefs: UiPrefs,
 ) : ViewModel() {
     val ourNodeInfo = nodeRepository.ourNodeInfo
+
+    /** WhatsApp Mode (Settings → Appearance) restyles the conversation rows. */
+    val whatsappMode: StateFlow<Boolean> = uiPrefs.whatsappMode
 
     private val collapsedSectionsCsv = savedStateHandle.getStateFlow(KEY_COLLAPSED_SECTIONS, "")
 
@@ -160,6 +165,8 @@ class ContactsViewModel(
                     },
                     longName = longName,
                     lastMessageTime = if (packetData.time != 0L) packetData.time else null,
+                    lastMessageFromLocal = fromLocal && packetData.time != 0L,
+                    lastMessageStatus = packetData.status,
                     lastMessageText =
                     previewOf(packetData, voiceNote)?.let { if (fromLocal) it else "$shortName: $it" },
                     unreadCount = packetRepository.getUnreadCount(contactKey),

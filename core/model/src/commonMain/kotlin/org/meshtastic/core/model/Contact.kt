@@ -33,6 +33,10 @@ data class Contact(
     val isPinned: Boolean = false,
     /** True when this channel is no longer configured on the radio: history is kept, but nothing can be sent. */
     val isRetired: Boolean = false,
+    /** Whether the newest message in this conversation was sent from this device. */
+    val lastMessageFromLocal: Boolean = false,
+    /** Delivery state of the newest message, meaningful only when [lastMessageFromLocal]. */
+    val lastMessageStatus: MessageStatus? = null,
 )
 
 data class ContactSettings(

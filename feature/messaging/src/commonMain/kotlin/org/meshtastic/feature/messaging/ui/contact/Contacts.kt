@@ -42,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -140,6 +141,8 @@ import org.meshtastic.core.ui.icon.MeshtasticIcons
 import org.meshtastic.core.ui.icon.SelectAll
 import org.meshtastic.core.ui.icon.VolumeMute
 import org.meshtastic.core.ui.icon.VolumeUp
+import org.meshtastic.core.ui.theme.LocalWhatsappColors
+import org.meshtastic.core.ui.theme.whatsappColorsOrNull
 import org.meshtastic.core.ui.util.parseDeepLinkOrInvalid
 import org.meshtastic.core.ui.util.rememberShowToastResource
 import org.meshtastic.proto.ChannelSet
@@ -172,6 +175,8 @@ fun ContactsScreen(
     // State for contacts list. Channel placeholders (empty broadcast channels) are already merged in by the VM.
     val contacts by viewModel.contactList.collectAsStateWithLifecycle()
     val channels by viewModel.channels.collectAsStateWithLifecycle()
+    val whatsappMode by viewModel.whatsappMode.collectAsStateWithLifecycle()
+    val whatsappColors = whatsappColorsOrNull(whatsappMode)
 
     val contactsListState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
@@ -246,104 +251,106 @@ fun ContactsScreen(
         }
     }
 
-    Scaffold(
-        topBar = {
-            MainAppBar(
-                title = stringResource(Res.string.conversations),
-                ourNode = ourNode,
-                showNodeChip = ourNode != null && connectionState is ConnectionState.Connected,
-                canNavigateUp = false,
-                onNavigateUp = {},
-                actions = {
-                    IconButton(onClick = onNavigateToFilterSettings) {
-                        Icon(
-                            MeshtasticIcons.FilterList,
-                            contentDescription = stringResource(Res.string.filter_settings),
-                        )
-                    }
-                    val unreadCountTotal by viewModel.unreadCountTotal.collectAsStateWithLifecycle(0)
-                    if (unreadCountTotal > 0) {
-                        IconButton(onClick = { viewModel.markAllAsRead() }) {
+    CompositionLocalProvider(LocalWhatsappColors provides whatsappColors) {
+        Scaffold(
+            topBar = {
+                MainAppBar(
+                    title = stringResource(Res.string.conversations),
+                    ourNode = ourNode,
+                    showNodeChip = ourNode != null && connectionState is ConnectionState.Connected,
+                    canNavigateUp = false,
+                    onNavigateUp = {},
+                    actions = {
+                        IconButton(onClick = onNavigateToFilterSettings) {
                             Icon(
-                                MeshtasticIcons.MarkChatRead,
-                                contentDescription = stringResource(Res.string.mark_as_read),
+                                MeshtasticIcons.FilterList,
+                                contentDescription = stringResource(Res.string.filter_settings),
                             )
                         }
-                    }
-                },
-                onClickChip = { onClickNodeChip(it.num) },
-            )
-        },
-        floatingActionButton = {
-            if (connectionState is ConnectionState.Connected) {
-                MeshtasticImportFAB(
-                    onImport = { uriString ->
-                        val onInvalid: () -> Unit = { scope.launch { showToast(Res.string.channel_invalid) } }
-                        parseDeepLinkOrInvalid(uriString, onHandleDeepLink, onInvalid)
+                        val unreadCountTotal by viewModel.unreadCountTotal.collectAsStateWithLifecycle(0)
+                        if (unreadCountTotal > 0) {
+                            IconButton(onClick = { viewModel.markAllAsRead() }) {
+                                Icon(
+                                    MeshtasticIcons.MarkChatRead,
+                                    contentDescription = stringResource(Res.string.mark_as_read),
+                                )
+                            }
+                        }
                     },
-                    onShareChannels = onNavigateToShare,
-                    isContactContext = false,
+                    onClickChip = { onClickNodeChip(it.num) },
+                )
+            },
+            floatingActionButton = {
+                if (connectionState is ConnectionState.Connected) {
+                    MeshtasticImportFAB(
+                        onImport = { uriString ->
+                            val onInvalid: () -> Unit = { scope.launch { showToast(Res.string.channel_invalid) } }
+                            parseDeepLinkOrInvalid(uriString, onHandleDeepLink, onInvalid)
+                        },
+                        onShareChannels = onNavigateToShare,
+                        isContactContext = false,
+                    )
+                }
+            },
+        ) { paddingValues ->
+            Column(modifier = Modifier.padding(paddingValues)) {
+                if (isSelectionModeActive) {
+                    // Display selection toolbar when in selection mode
+                    SelectionToolbar(
+                        selectedCount = selectedContactKeys.size,
+                        onCloseSelection = { selectedContactKeys.clear() },
+                        onMuteSelected = { showMuteDialog = true },
+                        onMarkUnread = {
+                            viewModel.markUnread(selectedContactKeys.toList())
+                            selectedContactKeys.clear()
+                        },
+                        onTogglePin = {
+                            viewModel.setPinned(selectedContactKeys.toList(), !isAllPinned)
+                            selectedContactKeys.clear()
+                        },
+                        onDeleteSelected = { showDeleteDialog = true },
+                        onSelectAll = {
+                            selectedContactKeys.clear()
+                            selectedContactKeys.addAll(contacts.map { it.contactKey })
+                        },
+                        isAllMuted = isAllMuted, // Pass the derived state
+                        isAllPinned = isAllPinned,
+                    )
+                }
+
+                val collapsedSections by viewModel.collapsedSections.collectAsStateWithLifecycle()
+
+                val mutedLabel = stringResource(Res.string.contact_muted_snackbar)
+                val undoLabel = stringResource(Res.string.undo)
+
+                ContactListView(
+                    contacts = contacts,
+                    selectedList = selectedContactKeys,
+                    activeContactKey = activeContactKey,
+                    onClick = onContactClick,
+                    onLongClick = onContactLongClick,
+                    onNodeChipClick = onNodeChipClick,
+                    onSwipeMute = { contact ->
+                        val wasMuted = contact.isMuted
+                        viewModel.setMuteUntil(listOf(contact.contactKey), if (wasMuted) 0L else Long.MAX_VALUE)
+                        if (!wasMuted) {
+                            viewModel.showSnackbar(
+                                message = mutedLabel.replace("%1\$s", contact.longName),
+                                actionLabel = undoLabel,
+                                onAction = { viewModel.setMuteUntil(listOf(contact.contactKey), 0L) },
+                            )
+                        }
+                    },
+                    // Deleting a conversation drops its packets outright, so a swipe only nominates a target; the
+                    // confirmation opens once its message count has been read, so the dialog can never quote a stale
+                    // count from the previous selection.
+                    onSwipeDelete = { contact -> pendingSwipeDelete = contact },
+                    listState = contactsListState,
+                    channels = channels,
+                    collapsedSections = collapsedSections,
+                    onToggleSectionCollapse = viewModel::toggleSectionCollapse,
                 )
             }
-        },
-    ) { paddingValues ->
-        Column(modifier = Modifier.padding(paddingValues)) {
-            if (isSelectionModeActive) {
-                // Display selection toolbar when in selection mode
-                SelectionToolbar(
-                    selectedCount = selectedContactKeys.size,
-                    onCloseSelection = { selectedContactKeys.clear() },
-                    onMuteSelected = { showMuteDialog = true },
-                    onMarkUnread = {
-                        viewModel.markUnread(selectedContactKeys.toList())
-                        selectedContactKeys.clear()
-                    },
-                    onTogglePin = {
-                        viewModel.setPinned(selectedContactKeys.toList(), !isAllPinned)
-                        selectedContactKeys.clear()
-                    },
-                    onDeleteSelected = { showDeleteDialog = true },
-                    onSelectAll = {
-                        selectedContactKeys.clear()
-                        selectedContactKeys.addAll(contacts.map { it.contactKey })
-                    },
-                    isAllMuted = isAllMuted, // Pass the derived state
-                    isAllPinned = isAllPinned,
-                )
-            }
-
-            val collapsedSections by viewModel.collapsedSections.collectAsStateWithLifecycle()
-
-            val mutedLabel = stringResource(Res.string.contact_muted_snackbar)
-            val undoLabel = stringResource(Res.string.undo)
-
-            ContactListView(
-                contacts = contacts,
-                selectedList = selectedContactKeys,
-                activeContactKey = activeContactKey,
-                onClick = onContactClick,
-                onLongClick = onContactLongClick,
-                onNodeChipClick = onNodeChipClick,
-                onSwipeMute = { contact ->
-                    val wasMuted = contact.isMuted
-                    viewModel.setMuteUntil(listOf(contact.contactKey), if (wasMuted) 0L else Long.MAX_VALUE)
-                    if (!wasMuted) {
-                        viewModel.showSnackbar(
-                            message = mutedLabel.replace("%1\$s", contact.longName),
-                            actionLabel = undoLabel,
-                            onAction = { viewModel.setMuteUntil(listOf(contact.contactKey), 0L) },
-                        )
-                    }
-                },
-                // Deleting a conversation drops its packets outright, so a swipe only nominates a target; the
-                // confirmation opens once its message count has been read, so the dialog can never quote a stale
-                // count from the previous selection.
-                onSwipeDelete = { contact -> pendingSwipeDelete = contact },
-                listState = contactsListState,
-                channels = channels,
-                collapsedSections = collapsedSections,
-                onToggleSectionCollapse = viewModel::toggleSectionCollapse,
-            )
         }
     }
 

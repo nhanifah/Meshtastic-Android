@@ -176,6 +176,12 @@ class SettingsViewModel(
         uiPrefs.setShowFullMessageTimestamps(show)
     }
 
+    val whatsappMode = uiPrefs.whatsappMode
+
+    fun setWhatsappMode(enabled: Boolean) {
+        uiPrefs.setWhatsappMode(enabled)
+    }
+
     /** Set the application locale. Empty string means system default. */
     fun setLocale(languageTag: String) {
         uiPrefs.setLocale(languageTag)

@@ -193,6 +193,8 @@ class MessageViewModel(
 
     val showFullMessageTimestamps = uiPrefs.showFullMessageTimestamps
 
+    val whatsappMode = uiPrefs.whatsappMode
+
     val messageFilterEnabled = filterPrefs.filterEnabled
 
     private val _showFiltered = MutableStateFlow(false)

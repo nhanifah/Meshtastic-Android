@@ -20,6 +20,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -42,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isSensitiveData
@@ -51,6 +53,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.jetbrains.compose.resources.stringResource
 import org.meshtastic.core.common.util.DateFormatter
 import org.meshtastic.core.model.Contact
@@ -60,11 +63,16 @@ import org.meshtastic.core.resources.archived_channel
 import org.meshtastic.core.resources.contact_draft_prefix
 import org.meshtastic.core.resources.contact_pinned
 import org.meshtastic.core.ui.component.SecurityIcon
+import org.meshtastic.core.ui.icon.Check
 import org.meshtastic.core.ui.icon.History
 import org.meshtastic.core.ui.icon.Keep
 import org.meshtastic.core.ui.icon.MeshtasticIcons
 import org.meshtastic.core.ui.icon.VolumeOff
 import org.meshtastic.core.ui.theme.AppTheme
+import org.meshtastic.core.ui.theme.LocalWhatsappColors
+import org.meshtastic.core.ui.theme.WhatsappColors
+import org.meshtastic.feature.messaging.component.WhatsappTickIcon
+import org.meshtastic.feature.messaging.component.whatsappTickFor
 import org.meshtastic.proto.ChannelSet
 
 @Suppress("LongMethod")
@@ -79,6 +87,21 @@ fun ContactItem(
     onNodeChipClick: () -> Unit = {},
     channels: ChannelSet? = null,
 ) = with(contact) {
+    val whatsapp = LocalWhatsappColors.current
+    if (whatsapp != null) {
+        WhatsappContactRow(
+            contact = contact,
+            colors = whatsapp,
+            selected = selected,
+            isActive = isActive,
+            onClick = onClick,
+            onLongClick = onLongClick,
+            onNodeChipClick = onNodeChipClick,
+            channels = channels,
+            modifier = modifier,
+        )
+        return@with
+    }
     val isOutlined = !selected && !isActive
 
     val colors =
@@ -178,6 +201,162 @@ private fun ContactHeader(
 }
 
 private const val UNREAD_MESSAGE_LIMIT = 99
+
+/** A WhatsApp-style conversation row: round avatar, name and time, then ticks, preview, pin, mute and unread badge. */
+@Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
+@Composable
+private fun WhatsappContactRow(
+    contact: Contact,
+    colors: WhatsappColors,
+    selected: Boolean,
+    isActive: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onNodeChipClick: () -> Unit,
+    channels: ChannelSet?,
+    modifier: Modifier = Modifier,
+) {
+    val hasUnread = contact.unreadCount > 0
+    val rowBackground =
+        when {
+            selected -> colors.selectedOverlay
+            isActive -> MaterialTheme.colorScheme.surfaceVariant
+            else -> Color.Transparent
+        }
+    Row(
+        modifier =
+        modifier
+            .fillMaxWidth()
+            .background(rowBackground)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .semantics { contentDescription = contact.shortName },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val avatarBackground = contact.nodeColors?.let { Color(it.second) } ?: colors.accent
+        val avatarText = contact.nodeColors?.let { Color(it.first) } ?: colors.onAccent
+        Box(
+            modifier =
+            Modifier.size(48.dp)
+                .clip(CircleShape)
+                .background(avatarBackground)
+                .combinedClickable(onClick = onNodeChipClick, onLongClick = onLongClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (selected) {
+                Icon(
+                    MeshtasticIcons.Check,
+                    contentDescription = null,
+                    tint = avatarText,
+                    modifier = Modifier.size(24.dp),
+                )
+            } else {
+                Text(
+                    text = contact.shortName,
+                    color = avatarText,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
+        }
+        Column(modifier = Modifier.weight(1f).padding(start = 14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = contact.longName,
+                    modifier = Modifier.weight(1f),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    overflow = TextOverflow.Ellipsis,
+                    maxLines = 1,
+                )
+                val isBroadcast =
+                    with(contact.contactKey) { getOrNull(1) == '^' || endsWith("^all") || endsWith("^broadcast") }
+                if (contact.isRetired) {
+                    Icon(
+                        imageVector = MeshtasticIcons.History,
+                        contentDescription = stringResource(Res.string.archived_channel),
+                        tint = colors.metaText,
+                        modifier = Modifier.padding(start = 4.dp).size(14.dp),
+                    )
+                } else if (isBroadcast && channels != null) {
+                    ContactKey(contact.contactKey).channelOrNull?.let { index ->
+                        Box(Modifier.padding(start = 4.dp).size(18.dp)) { SecurityIcon(channels, index) }
+                    }
+                }
+                Text(
+                    text = contact.lastMessageTime?.let { DateFormatter.formatShortDate(it) }.orEmpty(),
+                    modifier = Modifier.padding(start = 8.dp),
+                    color = if (hasUnread) colors.unreadTime else colors.metaText,
+                    fontSize = 12.sp,
+                    fontWeight = if (hasUnread) FontWeight.Medium else FontWeight.Normal,
+                    maxLines = 1,
+                )
+            }
+            Row(modifier = Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                val hasDraft = contact.draft.isNotBlank()
+                if (!hasDraft && contact.lastMessageFromLocal) {
+                    WhatsappTickIcon(
+                        tick = whatsappTickFor(contact.lastMessageStatus),
+                        colors = colors,
+                        warning = false,
+                        modifier = Modifier.padding(end = 3.dp),
+                    )
+                }
+                Text(
+                    text =
+                    if (hasDraft) {
+                        stringResource(Res.string.contact_draft_prefix, contact.draft)
+                    } else {
+                        contact.lastMessageText.orEmpty()
+                    },
+                    modifier = Modifier.weight(1f).semantics { isSensitiveData = true },
+                    fontSize = 14.sp,
+                    color = if (hasDraft) colors.unreadTime else colors.metaText,
+                    overflow = TextOverflow.Ellipsis,
+                    maxLines = 1,
+                )
+                if (contact.isMuted) {
+                    Icon(
+                        imageVector = MeshtasticIcons.VolumeOff,
+                        contentDescription = null,
+                        tint = colors.metaText,
+                        modifier = Modifier.padding(start = 4.dp).size(18.dp),
+                    )
+                }
+                if (contact.isPinned) {
+                    Icon(
+                        imageVector = MeshtasticIcons.Keep,
+                        contentDescription = stringResource(Res.string.contact_pinned),
+                        tint = colors.metaText,
+                        modifier = Modifier.padding(start = 4.dp).size(18.dp),
+                    )
+                }
+                if (hasUnread) {
+                    Text(
+                        text =
+                        if (contact.unreadCount > UNREAD_MESSAGE_LIMIT) {
+                            "$UNREAD_MESSAGE_LIMIT+"
+                        } else {
+                            contact.unreadCount.toString()
+                        },
+                        modifier =
+                        Modifier.padding(start = 6.dp)
+                            .background(colors.unreadBadge, shape = CircleShape)
+                            .defaultMinSize(minWidth = 20.dp)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        textAlign = TextAlign.Center,
+                        color = colors.onUnreadBadge,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun ChatMetadata(contact: Contact, modifier: Modifier = Modifier) {

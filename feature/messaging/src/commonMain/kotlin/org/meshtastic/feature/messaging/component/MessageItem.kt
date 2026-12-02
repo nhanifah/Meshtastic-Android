@@ -18,6 +18,7 @@ package org.meshtastic.feature.messaging.component
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -69,6 +71,7 @@ import androidx.compose.ui.semantics.isSensitiveData
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -107,8 +110,12 @@ import org.meshtastic.core.ui.icon.HopCount
 import org.meshtastic.core.ui.icon.MeshtasticIcons
 import org.meshtastic.core.ui.icon.Reply
 import org.meshtastic.core.ui.icon.ShieldCheck
+import org.meshtastic.core.ui.theme.LocalWhatsappColors
 import org.meshtastic.core.ui.theme.MessageItemColors
 import org.meshtastic.core.ui.theme.StatusColors.StatusGreen
+import org.meshtastic.core.ui.theme.WhatsappBubbleTail
+import org.meshtastic.core.ui.theme.WhatsappColors
+import org.meshtastic.core.ui.theme.whatsappBubbleShape
 import org.meshtastic.core.ui.util.LocalVoiceUi
 import org.meshtastic.core.ui.util.VOICE_NOTE_PORT_NUM
 import org.meshtastic.core.ui.util.createClipEntry
@@ -200,6 +207,7 @@ fun MessageItem(
             enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
         )
     val isLocal = node.num == ourNode.num
+    val whatsapp = LocalWhatsappColors.current
     val timestamp = formatMessageTimestamp(message, showFullMessageTimestamp)
     val statusString = message.getStatusStringRes(isDirectMessage)
     val isDirectImplicitAck = message.status == MessageStatus.DELIVERED && isDirectMessage
@@ -295,23 +303,32 @@ fun MessageItem(
             if (message.portNum != VOICE_NOTE_PORT_NUM && searchQuery.isEmpty()) emojiOnlyCount(bodyText) else 0
         }
     val containerColor =
-        if (jumboEmoji > 0 && !selected) {
-            Color.Transparent
-        } else {
-            nodeTintedContainer(nodeColor, fraction = tintFraction)
+        when {
+            jumboEmoji > 0 && !selected -> Color.Transparent
+            whatsapp != null -> if (message.fromLocal) whatsapp.outgoingBubble else whatsapp.incomingBubble
+            else -> nodeTintedContainer(nodeColor, fraction = tintFraction)
         }
-    val cardBorder = if (jumboEmoji > 0 && !selected) null else nodeBorderStroke(nodeColor, active = selected)
-    val contentColor = MaterialTheme.colorScheme.onSurface
+    val cardBorder =
+        when {
+            jumboEmoji > 0 && !selected -> null
+            whatsapp != null -> if (selected) BorderStroke(2.dp, whatsapp.tickBlue) else null
+            else -> nodeBorderStroke(nodeColor, active = selected)
+        }
+    val contentColor = whatsapp?.bubbleText ?: MaterialTheme.colorScheme.onSurface
     val metadataStyle = MaterialTheme.typography.labelSmall
     val messageShape =
-        getMessageBubbleShape(
-            cornerRadius = 18.dp,
-            isSender = message.fromLocal,
-            hasSamePrev = hasSamePrev,
-            hasSameNext = hasSameNext,
-        )
+        if (whatsapp != null) {
+            whatsappBubbleShape(isSender = message.fromLocal, tail = !hasSamePrev && jumboEmoji == 0)
+        } else {
+            getMessageBubbleShape(
+                cornerRadius = 18.dp,
+                isSender = message.fromLocal,
+                hasSamePrev = hasSamePrev,
+                hasSameNext = hasSameNext,
+            )
+        }
     val messageModifier =
-        Modifier.padding(horizontal = 12.dp)
+        Modifier.padding(horizontal = if (whatsapp != null) 6.dp else 12.dp)
             .then(
                 if (containsBel) {
                     Modifier.border(2.dp, color = MessageItemColors.Red, shape = messageShape)
@@ -323,7 +340,8 @@ fun MessageItem(
     val messageA11yText = stringResource(Res.string.a11y_message_from, senderName, bodyText)
     // Timestamp lives in the group header (Google Chat pattern) rather than inside every bubble; grouping is
     // time-windowed upstream, so the header time is always close to every message in the run.
-    if (showUserName) {
+    // WhatsApp Mode carries the time inside the bubble and the sender's name on its first line instead.
+    if (showUserName && whatsapp == null) {
         if (message.fromLocal) {
             Text(
                 text = timestamp,
@@ -467,131 +485,164 @@ fun MessageItem(
             shape = messageShape,
             border = cardBorder,
         ) {
-            Column(modifier = Modifier.width(IntrinsicSize.Max)) {
-                OriginalMessageSnippet(
-                    modifier = Modifier.fillMaxWidth(),
+            if (whatsapp != null) {
+                WhatsappBubbleBody(
                     message = message,
+                    node = node,
                     ourNode = ourNode,
+                    colors = whatsapp,
+                    showSenderName = showUserName && !message.fromLocal && !isDirectMessage,
+                    time =
+                    if (showFullMessageTimestamp) timestamp else DateFormatter.formatTime(message.displayTime),
+                    bodyText = bodyText,
+                    jumboEmoji = jumboEmoji,
+                    searchQuery = searchQuery,
+                    contactKey = contactKey,
+                    labels =
+                    listOfNotNull(
+                        "\uD83D\uDD14".takeIf { containsBel },
+                        stringResource(Res.string.filter_message_label).takeIf { message.filtered },
+                        stringResource(Res.string.message_translated_label).takeIf { showsTranslation },
+                    ),
+                    statusText = stringResource(statusString.second),
+                    warning = isDirectImplicitAck || isRetryableFailure || isForgedAck,
+                    resolveMention = resolveMention,
+                    onClickChip = onClickChip,
                     onNavigateToOriginalMessage = onNavigateToOriginalMessage,
+                    onStatusClick = onStatusClick,
                 )
+            } else {
+                Column(modifier = Modifier.width(IntrinsicSize.Max)) {
+                    OriginalMessageSnippet(
+                        modifier = Modifier.fillMaxWidth(),
+                        message = message,
+                        ourNode = ourNode,
+                        onNavigateToOriginalMessage = onNavigateToOriginalMessage,
+                    )
 
-                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    val voiceUi = LocalVoiceUi.current
-                    val voicePayload = message.payload
-                    if (message.portNum == VOICE_NOTE_PORT_NUM && voicePayload != null && voiceUi != null) {
-                        voiceUi.NoteBody(
-                            payload = voicePayload,
-                            fromLocal = message.fromLocal,
-                            contactKey = contactKey,
-                            contentColor = contentColor,
-                            modifier = Modifier,
-                        )
-                    } else if (searchQuery.isNotEmpty()) {
-                        HighlightedText(
-                            text = message.text,
-                            query = searchQuery,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = contentColor,
-                        )
-                    } else {
-                        val mentionDisplayName =
-                            remember(resolveMention) {
-                                { id: String ->
-                                    resolveMention(id)?.let { it.effectiveLongName.ifEmpty { it.user.short_name } }
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        val voiceUi = LocalVoiceUi.current
+                        val voicePayload = message.payload
+                        if (message.portNum == VOICE_NOTE_PORT_NUM && voicePayload != null && voiceUi != null) {
+                            voiceUi.NoteBody(
+                                payload = voicePayload,
+                                fromLocal = message.fromLocal,
+                                contactKey = contactKey,
+                                contentColor = contentColor,
+                                modifier = Modifier,
+                            )
+                        } else if (searchQuery.isNotEmpty()) {
+                            HighlightedText(
+                                text = message.text,
+                                query = searchQuery,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = contentColor,
+                            )
+                        } else {
+                            val mentionDisplayName =
+                                remember(resolveMention) {
+                                    { id: String ->
+                                        resolveMention(id)?.let {
+                                            it.effectiveLongName.ifEmpty { it.user.short_name }
+                                        }
+                                    }
                                 }
-                            }
-                        AutoLinkText(
-                            text = bodyText,
-                            style =
-                            when (jumboEmoji) {
-                                0 -> MaterialTheme.typography.bodyLarge
+                            AutoLinkText(
+                                text = bodyText,
+                                style =
+                                when (jumboEmoji) {
+                                    0 -> MaterialTheme.typography.bodyLarge
 
-                                1 ->
-                                    MaterialTheme.typography.bodyLarge.copy(
-                                        fontSize = 56.sp,
-                                        lineHeight = 64.sp,
-                                    )
+                                    1 ->
+                                        MaterialTheme.typography.bodyLarge.copy(
+                                            fontSize = 56.sp,
+                                            lineHeight = 64.sp,
+                                        )
 
-                                else ->
-                                    MaterialTheme.typography.bodyLarge.copy(
-                                        fontSize = 42.sp,
-                                        lineHeight = 50.sp,
-                                    )
-                            },
-                            color = contentColor,
-                            mentionName = mentionDisplayName,
-                            onMentionClick = { id -> resolveMention(id)?.let(onClickChip) },
-                        )
-                    }
+                                    else ->
+                                        MaterialTheme.typography.bodyLarge.copy(
+                                            fontSize = 42.sp,
+                                            lineHeight = 50.sp,
+                                        )
+                                },
+                                color = contentColor,
+                                mentionName = mentionDisplayName,
+                                onMentionClick = { id -> resolveMention(id)?.let(onClickChip) },
+                            )
+                        }
 
-                    Row(
-                        modifier = Modifier.padding(top = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        if (!message.fromLocal) {
-                            // All mesh diagnostics (signature, signal or hops, transport) grouped in one compact
-                            // run.
-                            DiagnosticsRow {
-                                // XEdDSA is only set on verified broadcasts, never DMs — so this never shows on a
-                                // DM.
-                                if (message.xeddsaSigned) {
-                                    Icon(
-                                        imageVector = MeshtasticIcons.ShieldCheck,
-                                        contentDescription = stringResource(Res.string.security_signed_verified),
-                                        modifier = Modifier.size(14.dp),
-                                        tint = MaterialTheme.colorScheme.StatusGreen,
-                                    )
-                                }
-                                TransportIcon(
-                                    transport = message.transportMechanism,
-                                    viaMqtt = message.viaMqtt,
-                                    modifier = Modifier.size(14.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                if (message.hopsAway == 0 && !message.viaMqtt) {
-                                    Snr(message.snr)
-                                    Rssi(message.rssi)
-                                } else {
-                                    Icon(
-                                        imageVector = MeshtasticIcons.HopCount,
-                                        contentDescription = null,
+                        Row(
+                            modifier = Modifier.padding(top = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (!message.fromLocal) {
+                                // All mesh diagnostics (signature, signal or hops, transport) grouped in one
+                                // compact
+                                // run.
+                                DiagnosticsRow {
+                                    // XEdDSA is only set on verified broadcasts, never DMs — so this never shows on
+                                    // a
+                                    // DM.
+                                    if (message.xeddsaSigned) {
+                                        Icon(
+                                            imageVector = MeshtasticIcons.ShieldCheck,
+                                            contentDescription =
+                                            stringResource(Res.string.security_signed_verified),
+                                            modifier = Modifier.size(14.dp),
+                                            tint = MaterialTheme.colorScheme.StatusGreen,
+                                        )
+                                    }
+                                    TransportIcon(
+                                        transport = message.transportMechanism,
+                                        viaMqtt = message.viaMqtt,
                                         modifier = Modifier.size(14.dp),
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                    Text(
-                                        text = if (message.hopsAway >= 0) message.hopsAway.toString() else "?",
-                                        style = metadataStyle,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    if (message.hopsAway == 0 && !message.viaMqtt) {
+                                        Snr(message.snr)
+                                        Rssi(message.rssi)
+                                    } else {
+                                        Icon(
+                                            imageVector = MeshtasticIcons.HopCount,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(14.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Text(
+                                            text = if (message.hopsAway >= 0) message.hopsAway.toString() else "?",
+                                            style = metadataStyle,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             }
-                        }
-                        if (containsBel) {
-                            Text(text = "\uD83D\uDD14")
-                        }
-                        if (message.filtered) {
-                            Text(
-                                text = stringResource(Res.string.filter_message_label),
-                                style = metadataStyle,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        if (showsTranslation) {
-                            Text(
-                                text = stringResource(Res.string.message_translated_label),
-                                style = metadataStyle,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        if (message.fromLocal) {
-                            MessageStatusLabel(
-                                status = message.status ?: MessageStatus.UNKNOWN,
-                                text = stringResource(statusString.second),
-                                metadataStyle = metadataStyle,
-                                isWarning = isDirectImplicitAck || isRetryableFailure || isForgedAck,
-                                onStatusClick = onStatusClick,
-                            )
+                            if (containsBel) {
+                                Text(text = "\uD83D\uDD14")
+                            }
+                            if (message.filtered) {
+                                Text(
+                                    text = stringResource(Res.string.filter_message_label),
+                                    style = metadataStyle,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (showsTranslation) {
+                                Text(
+                                    text = stringResource(Res.string.message_translated_label),
+                                    style = metadataStyle,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (message.fromLocal) {
+                                MessageStatusLabel(
+                                    status = message.status ?: MessageStatus.UNKNOWN,
+                                    text = stringResource(statusString.second),
+                                    metadataStyle = metadataStyle,
+                                    isWarning = isDirectImplicitAck || isRetryableFailure || isForgedAck,
+                                    onStatusClick = onStatusClick,
+                                )
+                            }
                         }
                     }
                 }
@@ -633,6 +684,146 @@ private fun ReplySwipeAffordance(progress: Float, modifier: Modifier = Modifier)
         modifier = modifier.padding(horizontal = 14.dp).size(20.dp).alpha(progress),
         tint = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+}
+
+/** The inside of a WhatsApp Mode bubble: sender name, quote, body, and the time with its ticks in the corner. */
+@Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
+@Composable
+private fun WhatsappBubbleBody(
+    message: Message,
+    node: Node,
+    ourNode: Node,
+    colors: WhatsappColors,
+    showSenderName: Boolean,
+    time: String,
+    bodyText: String,
+    jumboEmoji: Int,
+    searchQuery: String,
+    contactKey: String,
+    labels: List<String>,
+    statusText: String,
+    warning: Boolean,
+    resolveMention: (String) -> Node?,
+    onClickChip: (Node) -> Unit,
+    onNavigateToOriginalMessage: (Int) -> Unit,
+    onStatusClick: () -> Unit,
+) {
+    val tick = if (message.fromLocal) whatsappTickFor(message.status) else null
+    val tailStart = if (message.fromLocal) 0.dp else WhatsappBubbleTail
+    val tailEnd = if (message.fromLocal) WhatsappBubbleTail else 0.dp
+    val meta: @Composable (Modifier, Boolean) -> Unit = { modifier, onImage ->
+        WhatsappMeta(
+            time = time,
+            tick = tick,
+            colors = colors,
+            warning = warning,
+            statusText = statusText.takeIf { tick != null },
+            onStatusClick = onStatusClick,
+            modifier = modifier,
+            onImage = onImage,
+        )
+    }
+    Column(
+        modifier =
+        Modifier.width(IntrinsicSize.Max)
+            .padding(start = 8.dp + tailStart, end = 8.dp + tailEnd, top = 5.dp, bottom = 5.dp),
+    ) {
+        if (showSenderName) {
+            Row(
+                modifier = Modifier.clickable { onClickChip(node) }.padding(bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = node.effectiveLongName,
+                    modifier = Modifier.weight(1f, fill = false),
+                    color = colors.senderNameColor(node.num),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(text = node.user.short_name, color = colors.metaText, fontSize = 12.sp, maxLines = 1)
+            }
+        }
+        val original = message.originalMessage
+        if (original != null && original.packetId != 0) {
+            val quotedNode = if (original.fromLocal) ourNode else original.node
+            WhatsappQuote(
+                senderName = quotedNode.effectiveLongName,
+                text = original.quotedText(),
+                accent = if (original.fromLocal) colors.accent else colors.senderNameColor(quotedNode.num),
+                colors = colors,
+                onClick = { onNavigateToOriginalMessage(original.packetId) },
+                modifier = Modifier.padding(bottom = 4.dp).semantics { isSensitiveData = true },
+            )
+        }
+        if (labels.isNotEmpty()) {
+            Text(
+                text = labels.joinToString("  "),
+                color = colors.metaText,
+                fontSize = 11.sp,
+                fontStyle = FontStyle.Italic,
+                maxLines = 1,
+            )
+        }
+        val voiceUi = LocalVoiceUi.current
+        val voicePayload = message.payload
+        when {
+            message.portNum == VOICE_NOTE_PORT_NUM && voicePayload != null && voiceUi != null -> {
+                voiceUi.NoteBody(
+                    payload = voicePayload,
+                    fromLocal = message.fromLocal,
+                    contactKey = contactKey,
+                    contentColor = colors.bubbleText,
+                    modifier = Modifier,
+                )
+                meta(Modifier.align(Alignment.End), false)
+            }
+
+            jumboEmoji > 0 -> {
+                Text(
+                    text = bodyText,
+                    style =
+                    MaterialTheme.typography.bodyLarge.copy(
+                        fontSize = if (jumboEmoji == 1) 56.sp else 42.sp,
+                        lineHeight = if (jumboEmoji == 1) 64.sp else 50.sp,
+                    ),
+                )
+                meta(Modifier.align(Alignment.End), true)
+            }
+
+            else -> {
+                val spacer = whatsappMetaSpacer(time, hasTick = tick != null)
+                Box {
+                    val style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 20.sp)
+                    if (searchQuery.isNotEmpty()) {
+                        HighlightedText(
+                            text = message.text + spacer,
+                            query = searchQuery,
+                            style = style,
+                            color = colors.bubbleText,
+                        )
+                    } else {
+                        val mentionDisplayName =
+                            remember(resolveMention) {
+                                { id: String ->
+                                    resolveMention(id)?.let { it.effectiveLongName.ifEmpty { it.user.short_name } }
+                                }
+                            }
+                        AutoLinkText(
+                            text = bodyText + spacer,
+                            style = style,
+                            color = colors.bubbleText,
+                            mentionName = mentionDisplayName,
+                            onMentionClick = { id -> resolveMention(id)?.let(onClickChip) },
+                        )
+                    }
+                    meta(Modifier.align(Alignment.BottomEnd).offset(y = 3.dp), false)
+                }
+            }
+        }
+    }
 }
 
 private enum class ActiveSheet {

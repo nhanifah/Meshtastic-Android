@@ -19,6 +19,7 @@ package org.meshtastic.feature.messaging.component
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -35,6 +36,7 @@ import org.meshtastic.core.resources.Res
 import org.meshtastic.core.resources.date_separator_today
 import org.meshtastic.core.resources.date_separator_yesterday
 import org.meshtastic.core.ui.theme.AppTheme
+import org.meshtastic.core.ui.theme.LocalWhatsappColors
 
 /**
  * Day boundary marker between message runs — "Today", "Yesterday", or the localized date.
@@ -53,12 +55,17 @@ internal fun DateSeparator(timestampMillis: Long, modifier: Modifier = Modifier)
     Box(modifier = modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
         // A pill rather than the unread divider's rules, so the two never read as the same marker when both land
         // between the same pair of messages.
-        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceVariant) {
+        val whatsapp = LocalWhatsappColors.current
+        Surface(
+            shape = if (whatsapp != null) RoundedCornerShape(8.dp) else MaterialTheme.shapes.large,
+            color = whatsapp?.dateChip ?: MaterialTheme.colorScheme.surfaceVariant,
+            shadowElevation = if (whatsapp != null && !whatsapp.isDark) 1.dp else 0.dp,
+        ) {
             Text(
                 text = label,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = if (whatsapp != null) 5.dp else 4.dp),
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = whatsapp?.dateChipText ?: MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }

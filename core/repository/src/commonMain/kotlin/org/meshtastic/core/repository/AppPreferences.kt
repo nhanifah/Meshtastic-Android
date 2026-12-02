@@ -175,6 +175,11 @@ interface UiPrefs {
 
     fun setShowFullMessageTimestamps(show: Boolean)
 
+    /** Whether conversations and the contact list use the WhatsApp-style chat look (bubbles, ticks, colors). */
+    val whatsappMode: StateFlow<Boolean>
+
+    fun setWhatsappMode(enabled: Boolean)
+
     /**
      * Whether to apply an event edition's ambient theme (accent wash + custom typeface) app-wide (opt-out; default on).
      */

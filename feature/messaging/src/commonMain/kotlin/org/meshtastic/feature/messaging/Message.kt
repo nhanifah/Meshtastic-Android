@@ -45,12 +45,15 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -65,6 +68,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
@@ -117,6 +121,8 @@ import org.meshtastic.core.ui.icon.History
 import org.meshtastic.core.ui.icon.MeshtasticIcons
 import org.meshtastic.core.ui.icon.Send
 import org.meshtastic.core.ui.theme.AppTheme
+import org.meshtastic.core.ui.theme.LocalWhatsappColors
+import org.meshtastic.core.ui.theme.whatsappColorsOrNull
 import org.meshtastic.core.ui.util.LocalVoiceUi
 import org.meshtastic.core.ui.util.createClipEntry
 import org.meshtastic.core.ui.util.isFromSoftKeyboard
@@ -199,6 +205,8 @@ fun MessageScreen(
     val messageInputState = rememberTextFieldState(message)
     val showQuickChat by viewModel.showQuickChat.collectAsStateWithLifecycle()
     val showFullMessageTimestamps by viewModel.showFullMessageTimestamps.collectAsStateWithLifecycle()
+    val whatsappMode by viewModel.whatsappMode.collectAsStateWithLifecycle()
+    val whatsappColors = whatsappColorsOrNull(whatsappMode)
     val filteredCount by viewModel.filteredCount.collectAsStateWithLifecycle()
     val showFiltered by viewModel.showFiltered.collectAsStateWithLifecycle()
     val filteringDisabled = contactSettings[contactKey]?.filteringDisabled ?: false
@@ -419,185 +427,190 @@ fun MessageScreen(
             }
         }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        topBar = {
-            if (inSelectionMode) {
-                ActionModeTopBar(
-                    selectedCount = selectedMessageIds.value.size,
-                    onAction = { action ->
-                        when (action) {
-                            MessageMenuAction.ClipboardCopy -> {
-                                val copiedText =
-                                    (0 until pagedMessages.itemCount)
-                                        .mapNotNull { pagedMessages[it] }
-                                        .filter { it.uuid in selectedMessageIds.value }
-                                        .joinToString("\n") {
-                                            // Copy what the bubble displays (matches the sheet's Copy action)
-                                            it.displayedText(searching = isSearchActive && searchQuery.isNotEmpty())
+    CompositionLocalProvider(LocalWhatsappColors provides whatsappColors) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = whatsappColors?.chatBackground ?: MaterialTheme.colorScheme.background,
+            topBar = {
+                if (inSelectionMode) {
+                    ActionModeTopBar(
+                        selectedCount = selectedMessageIds.value.size,
+                        onAction = { action ->
+                            when (action) {
+                                MessageMenuAction.ClipboardCopy -> {
+                                    val copiedText =
+                                        (0 until pagedMessages.itemCount)
+                                            .mapNotNull { pagedMessages[it] }
+                                            .filter { it.uuid in selectedMessageIds.value }
+                                            .joinToString("\n") {
+                                                // Copy what the bubble displays (matches the sheet's Copy action)
+                                                it.displayedText(searching = isSearchActive && searchQuery.isNotEmpty())
+                                            }
+                                    onEvent(MessageScreenEvent.CopyToClipboard(copiedText))
+                                }
+
+                                MessageMenuAction.Delete -> showDeleteDialog = true
+
+                                MessageMenuAction.Dismiss -> selectedMessageIds.value = emptySet()
+
+                                MessageMenuAction.SelectAll -> {
+                                    // Note: Select All is disabled with pagination since we don't have
+                                    // access to the full message list. This would need to be reworked
+                                    // to select all currently loaded items instead.
+                                    selectedMessageIds.value =
+                                        if (selectedMessageIds.value.size == pagedMessages.itemCount) {
+                                            emptySet()
+                                        } else {
+                                            (0 until pagedMessages.itemCount)
+                                                .mapNotNull { pagedMessages[it]?.uuid }
+                                                .toSet()
                                         }
-                                onEvent(MessageScreenEvent.CopyToClipboard(copiedText))
+                                }
                             }
-
-                            MessageMenuAction.Delete -> showDeleteDialog = true
-
-                            MessageMenuAction.Dismiss -> selectedMessageIds.value = emptySet()
-
-                            MessageMenuAction.SelectAll -> {
-                                // Note: Select All is disabled with pagination since we don't have
-                                // access to the full message list. This would need to be reworked
-                                // to select all currently loaded items instead.
-                                selectedMessageIds.value =
-                                    if (selectedMessageIds.value.size == pagedMessages.itemCount) {
-                                        emptySet()
-                                    } else {
-                                        (0 until pagedMessages.itemCount).mapNotNull { pagedMessages[it]?.uuid }.toSet()
-                                    }
-                            }
-                        }
-                    },
-                )
-            } else if (isSearchActive) {
-                MessageSearchBar(
-                    query = searchQuery,
-                    onQueryChange = viewModel::setSearchQuery,
-                    onClose = viewModel::closeSearch,
-                    resultCount = searchResults.size,
-                    currentIndex = searchResultIndex,
-                    onPrevious = viewModel::navigateToPreviousResult,
-                    onNext = viewModel::navigateToNextResult,
-                )
-            } else {
-                MessageTopBar(
-                    title = title,
-                    channelIndex = channelIndex,
-                    mismatchKey = isMismatchKey,
-                    onNavigateBack = { onEvent(MessageScreenEvent.NavigateBack) },
-                    channels = channels,
-                    channelIndexParam = channelIndex,
-                    showQuickChat = showQuickChat,
-                    onToggleQuickChat = viewModel::toggleShowQuickChat,
-                    onNavigateToQuickChatOptions = navigateToQuickChatOptions,
-                    showFilterToggle = messageFilterEnabled,
-                    filteringDisabled = filteringDisabled,
-                    onToggleFilteringDisabled = {
-                        viewModel.setContactFilteringDisabled(contactKey, !filteringDisabled)
-                    },
-                    filteredCount = filteredCount,
-                    showFiltered = showFiltered,
-                    onToggleShowFiltered = viewModel::toggleShowFiltered,
-                    onNavigateToFilterSettings = navigateToFilterSettings,
-                    onSearchClick = viewModel::toggleSearch,
-                    extraActions = {
-                        LocalVoiceUi.current?.PushToTalkAction(
-                            contactKey = contactKey,
-                            title = title,
-                            modifier = Modifier,
-                        )
-                    },
-                )
-            }
-        },
-        bottomBar = {
-            // A retired channel is read-only: there is no slot left to send on, so the composer and the quick-chat
-            // row are replaced outright rather than merely disabled.
-            if (isRetiredChannel) {
-                RetiredChannelNotice()
-            } else {
-                Column {
-                    AnimatedVisibility(visible = showQuickChat) {
-                        QuickChatRow(
-                            enabled = connectionState is ConnectionState.Connected,
-                            actions = quickChatActions,
-                            onClick = { action ->
-                                handleQuickChatAction(
-                                    action = action,
-                                    messageInputState = messageInputState,
-                                    onSendMessage = { text -> onEvent(MessageScreenEvent.SendMessage(text)) },
-                                )
-                            },
-                        )
-                    }
-                    ReplySnippet(
-                        originalMessage = originalMessage,
-                        onClearReply = { replyingToPacketId = null },
-                        ourNode = ourNode,
-                    )
-                    val voiceUi = LocalVoiceUi.current
-                    voiceUi?.LiveBanner(contactKey = contactKey, modifier = Modifier.fillMaxWidth())
-                    // Voice decides its own availability: over MQTT it works without a connected radio.
-                    MessageInput(
-                        isEnabled = connectionState is ConnectionState.Connected,
-                        isHomoglyphEncodingEnabled = homoglyphEncodingEnabled,
-                        textFieldState = messageInputState,
-                        mentionCandidates = mentionCandidates,
-                        onSendSticker = { sticker ->
-                            onEvent(MessageScreenEvent.SendMessage(sticker, replyingToPacketId))
                         },
-                        idleAction = voiceUi?.let { ui -> { m -> ui.RecordButton(contactKey, m) } },
-                        fieldOverlay = voiceUi?.let { ui -> { m -> ui.RecordingBar(contactKey, m) } },
-                        onSendMessage = {
-                            val messageText = messageInputState.text.toString().trim { it.isWhitespace() }
-                            if (messageText.isNotEmpty()) {
-                                onEvent(MessageScreenEvent.SendMessage(messageText, replyingToPacketId))
-                            }
+                    )
+                } else if (isSearchActive) {
+                    MessageSearchBar(
+                        query = searchQuery,
+                        onQueryChange = viewModel::setSearchQuery,
+                        onClose = viewModel::closeSearch,
+                        resultCount = searchResults.size,
+                        currentIndex = searchResultIndex,
+                        onPrevious = viewModel::navigateToPreviousResult,
+                        onNext = viewModel::navigateToNextResult,
+                    )
+                } else {
+                    MessageTopBar(
+                        title = title,
+                        channelIndex = channelIndex,
+                        mismatchKey = isMismatchKey,
+                        onNavigateBack = { onEvent(MessageScreenEvent.NavigateBack) },
+                        channels = channels,
+                        channelIndexParam = channelIndex,
+                        showQuickChat = showQuickChat,
+                        onToggleQuickChat = viewModel::toggleShowQuickChat,
+                        onNavigateToQuickChatOptions = navigateToQuickChatOptions,
+                        showFilterToggle = messageFilterEnabled,
+                        filteringDisabled = filteringDisabled,
+                        onToggleFilteringDisabled = {
+                            viewModel.setContactFilteringDisabled(contactKey, !filteringDisabled)
+                        },
+                        filteredCount = filteredCount,
+                        showFiltered = showFiltered,
+                        onToggleShowFiltered = viewModel::toggleShowFiltered,
+                        onNavigateToFilterSettings = navigateToFilterSettings,
+                        onSearchClick = viewModel::toggleSearch,
+                        extraActions = {
+                            LocalVoiceUi.current?.PushToTalkAction(
+                                contactKey = contactKey,
+                                title = title,
+                                modifier = Modifier,
+                            )
                         },
                     )
                 }
-            }
-        },
-    ) { paddingValues ->
-        Box(Modifier.fillMaxSize().padding(paddingValues).focusable()) {
-            MessageListPaged(
-                modifier = Modifier.fillMaxSize(),
-                listState = listState,
-                state =
-                MessageListPagedState(
-                    nodes = nodes,
-                    ourNode = ourNode,
-                    messages = pagedMessages,
-                    selectedIds = selectedMessageIds,
-                    contactKey = contactKey,
-                    firstUnreadMessageUuid = firstUnreadMessageUuid,
-                    hasUnreadMessages = hasUnreadMessages == true,
-                    filteredCount = filteredCount,
-                    showFiltered = showFiltered,
-                    filteringDisabled = filteringDisabled,
-                    searchQuery = if (isSearchActive) searchQuery else "",
-                    translationAvailable = translationAvailable,
-                    showFullMessageTimestamps = showFullMessageTimestamps,
-                    canReact = !isRetiredChannel,
-                    canSend = !isRetiredChannel,
-                ),
-                handlers =
-                MessageListHandlers(
-                    onUnreadChanged = { messageUuid, timestamp ->
-                        onEvent(MessageScreenEvent.ClearUnreadCount(messageUuid, timestamp))
-                    },
-                    // A retired conversation is read-only; the send path refuses these anyway, so do not offer
-                    // them.
-                    onSendReaction =
-                    if (isRetiredChannel) {
-                        { _, _ -> }
-                    } else {
-                        { emoji, id -> onEvent(MessageScreenEvent.SendReaction(emoji, id)) }
-                    },
-                    onClickChip = { onEvent(MessageScreenEvent.NodeDetails(it)) },
-                    onDeleteMessages = { viewModel.deleteMessages(it) },
-                    onResendMessage = { message ->
-                        viewModel.resendMessage(message.uuid, contactKey)
-                    },
-                    onReply = { message -> if (!isRetiredChannel) replyingToPacketId = message?.packetId },
-                    onTranslate = { onEvent(MessageScreenEvent.TranslateMessage(it)) },
-                    onToggleTranslation = { onEvent(MessageScreenEvent.ToggleShowTranslated(it)) },
-                    onTraceroute = navigateToTraceroute,
-                    onOriginalNotFound = viewModel::showOriginalNotFound,
-                ),
-                quickEmojis = viewModel.frequentEmojis,
-            )
-            // Show FAB if we can scroll towards the newest messages (index 0).
-            if (listState.canScrollBackward) {
-                ScrollToBottomFab(coroutineScope, listState, unreadCount, newestUnreadSender)
+            },
+            bottomBar = {
+                // A retired channel is read-only: there is no slot left to send on, so the composer and the quick-chat
+                // row are replaced outright rather than merely disabled.
+                if (isRetiredChannel) {
+                    RetiredChannelNotice()
+                } else {
+                    Column {
+                        AnimatedVisibility(visible = showQuickChat) {
+                            QuickChatRow(
+                                enabled = connectionState is ConnectionState.Connected,
+                                actions = quickChatActions,
+                                onClick = { action ->
+                                    handleQuickChatAction(
+                                        action = action,
+                                        messageInputState = messageInputState,
+                                        onSendMessage = { text -> onEvent(MessageScreenEvent.SendMessage(text)) },
+                                    )
+                                },
+                            )
+                        }
+                        ReplySnippet(
+                            originalMessage = originalMessage,
+                            onClearReply = { replyingToPacketId = null },
+                            ourNode = ourNode,
+                        )
+                        val voiceUi = LocalVoiceUi.current
+                        voiceUi?.LiveBanner(contactKey = contactKey, modifier = Modifier.fillMaxWidth())
+                        // Voice decides its own availability: over MQTT it works without a connected radio.
+                        MessageInput(
+                            isEnabled = connectionState is ConnectionState.Connected,
+                            isHomoglyphEncodingEnabled = homoglyphEncodingEnabled,
+                            textFieldState = messageInputState,
+                            mentionCandidates = mentionCandidates,
+                            onSendSticker = { sticker ->
+                                onEvent(MessageScreenEvent.SendMessage(sticker, replyingToPacketId))
+                            },
+                            idleAction = voiceUi?.let { ui -> { m -> ui.RecordButton(contactKey, m) } },
+                            fieldOverlay = voiceUi?.let { ui -> { m -> ui.RecordingBar(contactKey, m) } },
+                            onSendMessage = {
+                                val messageText = messageInputState.text.toString().trim { it.isWhitespace() }
+                                if (messageText.isNotEmpty()) {
+                                    onEvent(MessageScreenEvent.SendMessage(messageText, replyingToPacketId))
+                                }
+                            },
+                        )
+                    }
+                }
+            },
+        ) { paddingValues ->
+            Box(Modifier.fillMaxSize().padding(paddingValues).focusable()) {
+                MessageListPaged(
+                    modifier = Modifier.fillMaxSize(),
+                    listState = listState,
+                    state =
+                    MessageListPagedState(
+                        nodes = nodes,
+                        ourNode = ourNode,
+                        messages = pagedMessages,
+                        selectedIds = selectedMessageIds,
+                        contactKey = contactKey,
+                        firstUnreadMessageUuid = firstUnreadMessageUuid,
+                        hasUnreadMessages = hasUnreadMessages == true,
+                        filteredCount = filteredCount,
+                        showFiltered = showFiltered,
+                        filteringDisabled = filteringDisabled,
+                        searchQuery = if (isSearchActive) searchQuery else "",
+                        translationAvailable = translationAvailable,
+                        showFullMessageTimestamps = showFullMessageTimestamps,
+                        canReact = !isRetiredChannel,
+                        canSend = !isRetiredChannel,
+                    ),
+                    handlers =
+                    MessageListHandlers(
+                        onUnreadChanged = { messageUuid, timestamp ->
+                            onEvent(MessageScreenEvent.ClearUnreadCount(messageUuid, timestamp))
+                        },
+                        // A retired conversation is read-only; the send path refuses these anyway, so do not offer
+                        // them.
+                        onSendReaction =
+                        if (isRetiredChannel) {
+                            { _, _ -> }
+                        } else {
+                            { emoji, id -> onEvent(MessageScreenEvent.SendReaction(emoji, id)) }
+                        },
+                        onClickChip = { onEvent(MessageScreenEvent.NodeDetails(it)) },
+                        onDeleteMessages = { viewModel.deleteMessages(it) },
+                        onResendMessage = { message ->
+                            viewModel.resendMessage(message.uuid, contactKey)
+                        },
+                        onReply = { message -> if (!isRetiredChannel) replyingToPacketId = message?.packetId },
+                        onTranslate = { onEvent(MessageScreenEvent.TranslateMessage(it)) },
+                        onToggleTranslation = { onEvent(MessageScreenEvent.ToggleShowTranslated(it)) },
+                        onTraceroute = navigateToTraceroute,
+                        onOriginalNotFound = viewModel::showOriginalNotFound,
+                    ),
+                    quickEmojis = viewModel.frequentEmojis,
+                )
+                // Show FAB if we can scroll towards the newest messages (index 0).
+                if (listState.canScrollBackward) {
+                    ScrollToBottomFab(coroutineScope, listState, unreadCount, newestUnreadSender)
+                }
             }
         }
     }
@@ -920,6 +933,7 @@ internal fun MessageInput(
         }
     }
 
+    val whatsapp = LocalWhatsappColors.current
     var isFocused by remember { mutableStateOf(false) }
     var showEmojiPicker by remember { mutableStateOf(false) }
     val emojiButton: (@Composable () -> Unit)? =
@@ -985,6 +999,24 @@ internal fun MessageInput(
                     lineLimits = TextFieldLineLimits.MultiLine(1, MAX_LINES),
                     enabled = isEnabled,
                     shape = RoundedCornerShape(ROUNDED_CORNER_PERCENT.toFloat()),
+                    colors =
+                    whatsapp?.let { wa ->
+                        OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = wa.composerField,
+                            unfocusedContainerColor = wa.composerField,
+                            disabledContainerColor = wa.composerField,
+                            focusedBorderColor = Color.Transparent,
+                            unfocusedBorderColor = Color.Transparent,
+                            disabledBorderColor = Color.Transparent,
+                            focusedTextColor = wa.bubbleText,
+                            unfocusedTextColor = wa.bubbleText,
+                            cursorColor = wa.accent,
+                            focusedPlaceholderColor = wa.metaText,
+                            unfocusedPlaceholderColor = wa.metaText,
+                            focusedLeadingIconColor = wa.metaText,
+                            unfocusedLeadingIconColor = wa.metaText,
+                        )
+                    } ?: OutlinedTextFieldDefaults.colors(),
                     isError = isOverLimit,
                     placeholder = { Text(stringResource(Res.string.type_a_message)) },
                     // A multi-line field must keep its Enter key: Compose only sets IME_FLAG_NO_ENTER_ACTION for
@@ -1017,6 +1049,13 @@ internal fun MessageInput(
                     enabled = sendEnabled,
                     modifier = Modifier.size(SEND_BUTTON_SIZE),
                     shape = CircleShape,
+                    colors =
+                    whatsapp?.let { wa ->
+                        IconButtonDefaults.filledIconButtonColors(
+                            containerColor = wa.accent,
+                            contentColor = wa.onAccent,
+                        )
+                    } ?: IconButtonDefaults.filledIconButtonColors(),
                 ) {
                     Icon(imageVector = MeshtasticIcons.Send, contentDescription = stringResource(Res.string.send))
                 }

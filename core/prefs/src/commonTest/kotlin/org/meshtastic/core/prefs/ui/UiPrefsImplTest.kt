@@ -145,6 +145,17 @@ class UiPrefsImplTest {
     }
 
     @Test
+    fun `whatsapp mode defaults to off and persists when enabled`() = testScope.runTest {
+        assertFalse(prefs.whatsappMode.value)
+
+        prefs.setWhatsappMode(true)
+
+        val stored = dataStore.data.first { it[UiPrefsImpl.KEY_WHATSAPP_MODE] == true }
+        assertTrue(prefs.whatsappMode.value)
+        assertEquals(true, stored[UiPrefsImpl.KEY_WHATSAPP_MODE])
+    }
+
+    @Test
     fun `firmware update notification keys persist without duplicates`() = testScope.runTest {
         prefs.recordFirmwareUpdateNotificationKey("firmware-update-notified:node:target:2.8.0")
         prefs.recordFirmwareUpdateNotificationKey("firmware-update-notified:node:target:2.8.0")

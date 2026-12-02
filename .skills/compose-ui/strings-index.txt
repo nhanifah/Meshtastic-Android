@@ -2725,6 +2725,10 @@ website
 weight
 what_is_meshtastic
 what_is_meshtastic_description
+whatsapp_chat_today
+whatsapp_chat_yesterday
+whatsapp_mode
+whatsapp_mode_summary
 ### WIDGET ###
 widget_node_tracker_choose
 widget_node_tracker_not_found
