@@ -591,6 +591,7 @@ fun MessageScreen(
                     onTranslate = { onEvent(MessageScreenEvent.TranslateMessage(it)) },
                     onToggleTranslation = { onEvent(MessageScreenEvent.ToggleShowTranslated(it)) },
                     onTraceroute = navigateToTraceroute,
+                    onOriginalNotFound = viewModel::showOriginalNotFound,
                 ),
                 quickEmojis = viewModel.frequentEmojis,
             )

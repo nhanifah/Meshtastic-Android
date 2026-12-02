@@ -57,7 +57,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.launch
 import org.meshtastic.core.common.util.isSameLocalDay
 import org.meshtastic.core.model.ContactKey
 import org.meshtastic.core.model.Message
@@ -100,6 +99,8 @@ internal data class MessageListHandlers(
     val onToggleTranslation: (Message) -> Unit = {},
     /** Opens the traceroute log for a node number, from a direct message's delivery dialog. */
     val onTraceroute: (Int) -> Unit = {},
+    /** A reply's original is not in this conversation's history (deleted, or older than the search reaches). */
+    val onOriginalNotFound: () -> Unit = {},
 )
 
 internal data class MessageListPagedState(
@@ -294,8 +295,11 @@ private fun MessageListPagedContent(
             }
         }
 
-    // Disable animations during scroll to prevent jank/stutter
-    val enableAnimations by remember { derivedStateOf { !listState.isScrollInProgress } }
+    val jumper = rememberMessageJumper(listState, state.messages, coroutineScope, handlers.onOriginalNotFound)
+
+    // Disable animations during scroll to prevent jank/stutter, and for the whole of a jump to a quoted message: its
+    // end-of-scroll correction would otherwise play as rows sliding over one another.
+    val enableAnimations by remember { derivedStateOf { !listState.isScrollInProgress && !jumper.jumping } }
 
     // One bar at a time, owned above the rows: a row cannot see a tap that lands on another row or on the space
     // between them, and two rows owning their own state could both be open at once.
@@ -363,10 +367,9 @@ private fun MessageListPagedContent(
                                 nodeMap = nodeMap,
                                 handlers = handlers,
                                 inSelectionMode = inSelectionMode,
-                                coroutineScope = coroutineScope,
                                 haptics = haptics,
                                 isDirectMessageConversation = isDirectMessageConversation,
-                                listState = listState,
+                                jumper = jumper,
                                 onShowStatusDialog = onShowStatusDialog,
                                 onShowReactions = onShowReactions,
                                 showUserName = !hasSamePrev,
@@ -384,10 +387,9 @@ private fun MessageListPagedContent(
                             nodeMap = nodeMap,
                             handlers = handlers,
                             inSelectionMode = inSelectionMode,
-                            coroutineScope = coroutineScope,
                             haptics = haptics,
                             isDirectMessageConversation = isDirectMessageConversation,
-                            listState = listState,
+                            jumper = jumper,
                             onShowStatusDialog = onShowStatusDialog,
                             onShowReactions = onShowReactions,
                             modifier = itemModifier,
@@ -430,10 +432,9 @@ private fun RenderPagedChatMessageRow(
     nodeMap: Map<Int, Node>,
     handlers: MessageListHandlers,
     inSelectionMode: Boolean,
-    coroutineScope: CoroutineScope,
     haptics: HapticFeedback,
     isDirectMessageConversation: Boolean,
-    listState: LazyListState,
+    jumper: MessageJumper,
     onShowStatusDialog: (Message) -> Unit,
     onShowReactions: (List<Reaction>) -> Unit,
     modifier: Modifier = Modifier,
@@ -500,18 +501,8 @@ private fun RenderPagedChatMessageRow(
             }
         },
         onShowReactions = { onShowReactions(message.emojis) },
-        onNavigateToOriginalMessage = {
-            coroutineScope.launch {
-                // Note: With pagination, we can't guarantee the original message is loaded
-                // Optimized: Use snapshot to find index to avoid side-effects during search
-                val targetIndex =
-                    state.messages.itemSnapshotList.indexOfFirst { it?.packetId == message.replyId }.takeIf { it != -1 }
-
-                if (targetIndex != null) {
-                    listState.animateScrollToItem(index = targetIndex)
-                }
-            }
-        },
+        onNavigateToOriginalMessage = { message.replyId?.takeIf { it != 0 }?.let(jumper::jumpTo) },
+        highlightAlpha = { if (jumper.highlightedUuid == message.uuid) jumper.highlight.value else 0f },
         hasSamePrev = hasSamePrev,
         hasSameNext = hasSameNext,
         quickEmojis = quickEmojis,

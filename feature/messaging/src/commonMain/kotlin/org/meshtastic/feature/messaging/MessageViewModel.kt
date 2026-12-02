@@ -60,6 +60,7 @@ import org.meshtastic.core.repository.UiPrefs
 import org.meshtastic.core.repository.usecase.SendMessageUseCase
 import org.meshtastic.core.resources.Res
 import org.meshtastic.core.resources.UiText
+import org.meshtastic.core.resources.reply_original_not_found
 import org.meshtastic.core.resources.translation_failed
 import org.meshtastic.core.resources.translation_model_download_failed
 import org.meshtastic.core.resources.translation_not_required
@@ -457,6 +458,13 @@ class MessageViewModel(
                     MessagingUiTextResolver.resolve(UiText.Resource(Res.string.translation_failed)),
                 )
         }
+    }
+
+    /** A tapped reply quote whose original was deleted, or is older than the history the jump searched. */
+    fun showOriginalNotFound() = safeLaunch(tag = "showOriginalNotFound") {
+        snackbarManager.showSnackbar(
+            MessagingUiTextResolver.resolve(UiText.Resource(Res.string.reply_original_not_found)),
+        )
     }
 
     fun toggleShowTranslated(message: Message) = safeLaunch(tag = "toggleShowTranslated") {

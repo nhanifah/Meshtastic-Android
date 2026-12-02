@@ -2229,6 +2229,7 @@
     <string name="replace">Replace</string>
     <string name="replace_channels_and_settings_description">This QR code contains a complete configuration. This will REPLACE your existing channels and radio settings. All existing channels will be removed.</string>
     <string name="reply">Reply</string>
+    <string name="reply_original_not_found">The original message isn't in this conversation anymore</string>
     <string name="replying_to">Replying to %1$s</string>
     <string name="report">Report</string>
     <!-- REQUEST -->

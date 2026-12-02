@@ -161,6 +161,11 @@ fun MessageItem(
     onClickChip: (Node) -> Unit = {},
     resolveMention: (String) -> Node? = { null },
     onNavigateToOriginalMessage: (Int) -> Unit = {},
+    /**
+     * How strongly to flash this row, 0 for not at all: set when a reply's quote jumps here. A lambda read while
+     * drawing, so the fade repaints the row without recomposing it.
+     */
+    highlightAlpha: () -> Float = { 0f },
     onStatusClick: () -> Unit = {},
     hasSamePrev: Boolean = false,
     hasSameNext: Boolean = false,
@@ -175,6 +180,7 @@ fun MessageItem(
     modifier =
     modifier
         .fillMaxWidth()
+        .jumpHighlight(MaterialTheme.colorScheme.primary, highlightAlpha)
         // Wider gap between sender groups, tight spacing within a group, so runs read as one unit.
         .padding(
             top =

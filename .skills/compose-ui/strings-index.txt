@@ -2160,6 +2160,7 @@ remove_nodes_text
 replace
 replace_channels_and_settings_description
 reply
+reply_original_not_found
 replying_to
 report
 ### REQUEST ###
