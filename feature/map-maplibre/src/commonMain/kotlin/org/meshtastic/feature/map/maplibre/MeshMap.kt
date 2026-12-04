@@ -132,6 +132,7 @@ fun rememberMeshMapState(
      * no stale dot behind — and matches the Google flavor, which shows the dot only while tracking.
      */
     followLocation: Boolean = false,
+    showLocation: Boolean = true,
     /** How a location update should affect camera bearing. [BearingUpdate.Ignore] follows position only. */
     bearingUpdate: BearingUpdate = BearingUpdate.Ignore,
     /**
@@ -189,7 +190,7 @@ fun rememberMeshMapState(
             )
 
             // Declared last so the user's own position and an in-progress box corner draw above the mesh.
-            UserLocationPuck(locationState = locationState, visible = followLocation)
+            UserLocationPuck(locationState = locationState, visible = showLocation)
             BoxCornerMarker(boxCorner)
         }
 
