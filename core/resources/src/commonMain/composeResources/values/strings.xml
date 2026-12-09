@@ -2249,6 +2249,7 @@
     <string name="resend">Resend</string>
     <string name="reset">Reset</string>
     <string name="reset_to_defaults">Reset to defaults</string>
+    <string name="resize_panel">Resize panel. Drag to resize, double-click to hide or show.</string>
     <string name="restore_app_database">Restore app data</string>
     <string name="restore_keys">Restore Keys</string>
     <string name="restore_keys_confirmation">Restores the backed-up public and private keys to this node.</string>
@@ -2414,6 +2415,7 @@
     <string name="show_iaq_legend">Show air quality legend</string>
     <string name="show_layer">Show Layer</string>
     <string name="show_original">Show original</string>
+    <string name="show_panel">Show panel</string>
     <string name="show_password">Show password</string>
     <string name="show_precision_circle">Show Precision Circles</string>
     <string name="show_translation">Show translation</string>

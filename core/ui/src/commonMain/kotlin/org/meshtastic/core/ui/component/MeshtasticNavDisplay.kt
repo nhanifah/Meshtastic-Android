@@ -27,8 +27,10 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.VerticalDragHandle
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.material3.adaptive.layout.PaneExpansionState
 import androidx.compose.material3.adaptive.layout.ThreePaneScaffoldScope
+import androidx.compose.material3.adaptive.layout.calculatePaneScaffoldDirective
 import androidx.compose.material3.adaptive.layout.rememberPaneExpansionState
 import androidx.compose.material3.adaptive.navigation3.rememberListDetailSceneStrategy
 import androidx.compose.runtime.Composable
@@ -157,6 +159,14 @@ private fun MeshtasticNavDisplayHost(
             paneExpansionDragHandle = { state -> PaneExpansionDragHandle(state) },
         )
 
+    // From two horizontal partitions up (desktop, tablets, unfolded foldables), list-detail panes go through the
+    // resizable layout, whose dividers all drag and whose side panes collapse; the Material strategy above then
+    // only handles the narrower single-pane case.
+    val resizablePaneState = rememberResizablePaneState()
+    val multiPane = calculatePaneScaffoldDirective(currentWindowAdaptiveInfoV2()).maxHorizontalPartitions >= 2
+    val resizablePaneStrategy =
+        remember(multiPane, resizablePaneState) { ResizablePaneSceneStrategy<NavKey>(multiPane, resizablePaneState) }
+
     // Fades are alpha, not movement, so they follow the theme's effects spec rather than a spatial one.
     val fadeSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
 
@@ -167,7 +177,7 @@ private fun MeshtasticNavDisplayHost(
             entries = entries,
             onBack = onBack,
             // NavDisplay falls back to SinglePaneSceneStrategy automatically when this computes no Scene.
-            sceneStrategies = listOf(listDetailSceneStrategy),
+            sceneStrategies = listOf(resizablePaneStrategy, listDetailSceneStrategy),
             sharedTransitionScope = this@SharedTransitionLayout,
             transitionSpec = meshtasticTransitionSpec(fadeSpec),
             popTransitionSpec = meshtasticTransitionSpec(fadeSpec),

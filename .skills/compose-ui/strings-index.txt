@@ -2180,6 +2180,7 @@ requesting_from
 resend
 reset
 reset_to_defaults
+resize_panel
 restore_app_database
 restore_keys
 restore_keys_confirmation
@@ -2345,6 +2346,7 @@ show_full_message_timestamps_summary
 show_iaq_legend
 show_layer
 show_original
+show_panel
 show_password
 show_precision_circle
 show_translation
