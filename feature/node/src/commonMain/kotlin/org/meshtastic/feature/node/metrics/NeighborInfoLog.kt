@@ -42,6 +42,7 @@ import org.meshtastic.core.model.effectiveLongName
 import org.meshtastic.core.model.getNeighborInfoResponse
 import org.meshtastic.core.resources.Res
 import org.meshtastic.core.resources.neighbor_info
+import org.meshtastic.core.resources.neighbor_info_broadcast
 import org.meshtastic.core.resources.routing_error_no_response
 import org.meshtastic.core.resources.success
 import org.meshtastic.core.ui.component.MainAppBar
@@ -56,6 +57,8 @@ import org.meshtastic.core.ui.theme.StatusColors.StatusYellow
 import org.meshtastic.core.ui.util.LocalModemPreset
 import org.meshtastic.core.ui.util.annotateNeighborInfo
 import org.meshtastic.feature.node.component.CooldownIconButton
+import org.meshtastic.feature.node.model.NeighborInfoEntry
+import org.meshtastic.feature.node.model.neighborInfoEntries
 
 @OptIn(ExperimentalFoundationApi::class)
 @Suppress("LongMethod", "CyclomaticComplexMethod")
@@ -95,24 +98,28 @@ fun NeighborInfoLogScreen(modifier: Modifier = Modifier, viewModel: MetricsViewM
             )
         },
     ) { innerPadding ->
+        val entries =
+            remember(state.neighborInfoRequests, state.neighborInfoResults) {
+                neighborInfoEntries(state.neighborInfoRequests, state.neighborInfoResults)
+            }
         LazyColumn(
             modifier = modifier.fillMaxSize().padding(innerPadding),
             contentPadding = PaddingValues(horizontal = 16.dp),
         ) {
-            items(state.neighborInfoRequests, key = { it.uuid }) { log ->
+            items(entries, key = { it.log.uuid }) { entry ->
+                val log = entry.log
                 val result =
-                    remember(state.neighborInfoResults, log.fromRadio.packet?.id) {
-                        state.neighborInfoResults.find {
-                            it.fromRadio.packet?.decoded?.request_id == log.fromRadio.packet?.id
-                        }
+                    when (entry) {
+                        is NeighborInfoEntry.Requested -> entry.response
+                        is NeighborInfoEntry.Received -> entry.log
                     }
 
                 val time = DateFormatter.formatDateTime(log.received_date)
                 val text =
-                    if (result != null) {
-                        stringResource(Res.string.success)
-                    } else {
-                        stringResource(Res.string.routing_error_no_response)
+                    when {
+                        entry is NeighborInfoEntry.Received -> stringResource(Res.string.neighbor_info_broadcast)
+                        result != null -> stringResource(Res.string.success)
+                        else -> stringResource(Res.string.routing_error_no_response)
                     }
                 val icon = if (result != null) MeshtasticIcons.Groups else MeshtasticIcons.PersonOff
                 val header = stringResource(Res.string.neighbor_info)

@@ -1522,6 +1522,7 @@
     <string name="need_hardware">Need Hardware?</string>
     <string name="need_hardware_description">Meshtastic requires a compatible device. Our backers and partners offer ready-to-use hardware. Here are some of the most popular options.</string>
     <string name="neighbor_info">Neighbor Info</string>
+    <string name="neighbor_info_broadcast">Broadcast received</string>
     <string name="neighbor_info_config">Neighbor Info Config</string>
     <string name="network">Network</string>
     <string name="network_layer_url_hint" translatable="false">https://example.com/map.kml or .geojson</string>

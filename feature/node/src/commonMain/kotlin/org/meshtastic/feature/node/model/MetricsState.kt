@@ -72,7 +72,8 @@ data class MetricsState(
     fun hasTracerouteLogs() =
         tracerouteRequests.isNotEmpty() || tracerouteObserved.isNotEmpty() || tracerouteTracedBy.isNotEmpty()
 
-    fun hasNeighborInfoLogs() = neighborInfoRequests.isNotEmpty()
+    // Broadcasts count too: most neighbor info arrives unasked, on the node's own schedule.
+    fun hasNeighborInfoLogs() = neighborInfoEntries(neighborInfoRequests, neighborInfoResults).isNotEmpty()
 
     fun hasPositionLogs() = positionLogs.isNotEmpty()
 

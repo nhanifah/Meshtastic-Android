@@ -1474,6 +1474,7 @@ nearby_devices_permission
 need_hardware
 need_hardware_description
 neighbor_info
+neighbor_info_broadcast
 neighbor_info_config
 network
 network_layer_url_hint
