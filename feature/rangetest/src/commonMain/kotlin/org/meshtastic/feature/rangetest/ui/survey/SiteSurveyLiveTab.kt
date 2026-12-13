@@ -17,7 +17,6 @@
 package org.meshtastic.feature.rangetest.ui.survey
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -27,10 +26,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
@@ -54,17 +51,16 @@ import org.meshtastic.core.resources.site_survey_hint_desense_title
 import org.meshtastic.core.resources.site_survey_hint_noisy_body
 import org.meshtastic.core.resources.site_survey_hint_noisy_title
 import org.meshtastic.core.resources.site_survey_hint_unknown
+import org.meshtastic.core.resources.site_survey_indirect_note
 import org.meshtastic.core.resources.site_survey_last_heard
-import org.meshtastic.core.resources.site_survey_no_nodes
 import org.meshtastic.core.resources.site_survey_noise_floor
 import org.meshtastic.core.resources.site_survey_packet_loss
-import org.meshtastic.core.resources.site_survey_pick_beacon_body
-import org.meshtastic.core.resources.site_survey_pick_beacon_title
 import org.meshtastic.core.resources.site_survey_reset
 import org.meshtastic.core.resources.site_survey_rssi
 import org.meshtastic.core.resources.site_survey_snr
 import org.meshtastic.core.resources.site_survey_waiting
-import org.meshtastic.feature.rangetest.RangeTestNodeOption
+import org.meshtastic.feature.rangetest.survey.BeaconCandidate
+import org.meshtastic.feature.rangetest.survey.BeaconPickerList
 import org.meshtastic.feature.rangetest.survey.InterferenceHint
 import org.meshtastic.feature.rangetest.survey.SiteSurveyLiveState
 import org.meshtastic.feature.rangetest.survey.SurveySummary
@@ -78,14 +74,18 @@ internal val SurveyContentMaxWidth = 640.dp
 internal fun LiveTab(
     live: SiteSurveyLiveState,
     summary: SurveySummary?,
-    nodes: List<RangeTestNodeOption>,
-    onPickBeacon: (RangeTestNodeOption) -> Unit,
+    picker: BeaconPickerList,
+    query: String,
+    showAll: Boolean,
+    onQueryChange: (String) -> Unit,
+    onShowAllChange: (Boolean) -> Unit,
+    onPickBeacon: (BeaconCandidate) -> Unit,
     onChangeBeacon: () -> Unit,
     onReset: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (!live.isRunning) {
-        BeaconPicker(nodes, onPickBeacon, modifier)
+        BeaconPicker(picker, query, showAll, onQueryChange, onShowAllChange, onPickBeacon, modifier)
         return
     }
     val now by rememberTickingNow()
@@ -97,6 +97,16 @@ internal fun LiveTab(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         item { HeardChip(live, now, Modifier.widthIn(max = SurveyContentMaxWidth)) }
+        if (live.indirectPackets > 0) {
+            item {
+                Text(
+                    stringResource(Res.string.site_survey_indirect_note, live.indirectPackets),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.widthIn(max = SurveyContentMaxWidth).fillMaxWidth(),
+                )
+            }
+        }
         item { MarginGauge(summary?.marginDb, Modifier.widthIn(max = SurveyContentMaxWidth)) }
         item { Figures(summary, Modifier.widthIn(max = SurveyContentMaxWidth)) }
         item {
@@ -232,49 +242,5 @@ internal fun SurveyCard(modifier: Modifier = Modifier, content: @Composable () -
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
-    }
-}
-
-@Composable
-private fun BeaconPicker(
-    nodes: List<RangeTestNodeOption>,
-    onPick: (RangeTestNodeOption) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        item {
-            Column(Modifier.widthIn(max = SurveyContentMaxWidth).padding(bottom = 12.dp)) {
-                Text(
-                    stringResource(Res.string.site_survey_pick_beacon_title),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Text(
-                    stringResource(Res.string.site_survey_pick_beacon_body),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-        }
-        if (nodes.isEmpty()) {
-            item {
-                Text(stringResource(Res.string.site_survey_no_nodes), Modifier.widthIn(max = SurveyContentMaxWidth))
-            }
-        }
-        items(nodes, key = { it.num }) { node ->
-            Column(Modifier.widthIn(max = SurveyContentMaxWidth).fillMaxWidth().clickable { onPick(node) }) {
-                Column(Modifier.padding(vertical = 12.dp)) {
-                    Text(node.name, style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        node.id,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                HorizontalDivider()
-            }
-        }
     }
 }

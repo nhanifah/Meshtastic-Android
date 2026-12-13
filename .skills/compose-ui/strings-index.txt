@@ -2403,13 +2403,19 @@ site_survey_hint_noisy_title
 site_survey_hint_unknown
 site_survey_hub_button
 site_survey_hub_hint
+site_survey_indirect_note
 site_survey_last_heard
 site_survey_legend_clean
 site_survey_legend_marginal
 site_survey_legend_noise
 site_survey_legend_noisy
 site_survey_legend_rssi
+site_survey_link_direct
 site_survey_link_margin
+site_survey_link_mqtt
+site_survey_link_relayed
+site_survey_no_direct_nodes
+site_survey_no_match
 site_survey_no_nodes
 site_survey_noise_floor
 site_survey_packet_loss
@@ -2417,6 +2423,8 @@ site_survey_pick_beacon_body
 site_survey_pick_beacon_title
 site_survey_rename_spot
 site_survey_reset
+site_survey_row_rssi
+site_survey_row_snr
 site_survey_rssi
 site_survey_save_spot
 site_survey_save_spot_title
@@ -2431,6 +2439,8 @@ site_survey_scan_progress
 site_survey_scan_spread
 site_survey_scan_start
 site_survey_scan_stop
+site_survey_sends_beacons
+site_survey_show_indirect
 site_survey_slot_best
 site_survey_slot_current
 site_survey_snr

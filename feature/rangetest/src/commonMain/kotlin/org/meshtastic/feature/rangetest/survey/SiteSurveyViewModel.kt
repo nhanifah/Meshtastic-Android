@@ -17,18 +17,23 @@
 package org.meshtastic.feature.rangetest.survey
 
 import androidx.lifecycle.ViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.scan
 import org.koin.core.annotation.KoinViewModel
 import org.meshtastic.core.common.util.nowMillis
+import org.meshtastic.core.model.Node
 import org.meshtastic.core.model.numChannels
 import org.meshtastic.core.model.snrLimit
 import org.meshtastic.core.repository.NodeRepository
 import org.meshtastic.core.repository.RadioConfigRepository
+import org.meshtastic.core.repository.ServiceRepository
 import org.meshtastic.core.ui.viewmodel.safeLaunch
 import org.meshtastic.core.ui.viewmodel.stateInWhileSubscribed
-import org.meshtastic.feature.rangetest.RangeTestNodeOption
+import org.meshtastic.feature.rangetest.RangeTestBeacon
 import org.meshtastic.proto.ChannelSettings
 import org.meshtastic.proto.Config.LoRaConfig.ModemPreset
 
@@ -42,6 +47,7 @@ class SiteSurveyViewModel(
     private val scanner: SiteSurveyChannelScanner,
     private val spotStore: SiteSurveySpotStore,
     nodeRepository: NodeRepository,
+    serviceRepository: ServiceRepository,
     radioConfigRepository: RadioConfigRepository,
 ) : ViewModel() {
 
@@ -61,22 +67,33 @@ class SiteSurveyViewModel(
         }
             .stateInWhileSubscribed(initialValue = null)
 
-    val nodes: StateFlow<List<RangeTestNodeOption>> =
-        combine(nodeRepository.nodeDBbyNum, nodeRepository.myNodeInfo) { nodes, me ->
+    private val queryFlow = MutableStateFlow("")
+    val query: StateFlow<String> = queryFlow
+
+    private val showAllFlow = MutableStateFlow(false)
+    val showAll: StateFlow<Boolean> = showAllFlow
+
+    /** Nodes heard sending Range Test beacons since this screen opened: the readings a survey wants most. */
+    private val beaconSenders: StateFlow<Set<Int>> =
+        serviceRepository.meshPacketFlow
+            .filter { RangeTestBeacon.parse(it) != null }
+            .scan(emptySet<Int>()) { senders, packet -> senders + packet.from }
+            .stateInWhileSubscribed(initialValue = emptySet())
+
+    private val candidates =
+        combine(nodeRepository.nodeDBbyNum, nodeRepository.myNodeInfo, beaconSenders) { nodes, me, senders ->
             nodes.values
-                .filter { it.num != me?.myNodeNum }
-                .sortedByDescending { it.lastHeard }
+                .filter { it.num != me?.myNodeNum && !it.isIgnored }
                 // The picker keys rows by node number: one row per node.
                 .distinctBy { it.num }
-                .map { node ->
-                    RangeTestNodeOption(
-                        num = node.num,
-                        name = node.user.long_name.ifBlank { node.user.short_name.ifBlank { node.user.id } },
-                        shortName = node.user.short_name,
-                    )
-                }
+                .map { node -> node.toCandidate(node.num in senders) }
         }
-            .stateInWhileSubscribed(initialValue = emptyList())
+
+    val picker: StateFlow<BeaconPickerList> =
+        combine(candidates, queryFlow, showAllFlow) { all, query, showAll ->
+            BeaconCandidates.pick(all, query, showAll)
+        }
+            .stateInWhileSubscribed(initialValue = BeaconPickerList(emptyList(), hiddenMatches = 0))
 
     /** Saved spots, best margin first; spots without a margin go last. */
     val spots: StateFlow<List<SurveySpot>> =
@@ -102,8 +119,17 @@ class SiteSurveyViewModel(
         safeLaunch(tag = "siteSurveyLoadSpots") { spotStore.load() }
     }
 
-    fun selectBeacon(option: RangeTestNodeOption) {
-        safeLaunch(tag = "siteSurveyStart") { monitor.start(option.num, option.name) }
+    fun setQuery(query: String) {
+        queryFlow.value = query
+    }
+
+    fun setShowAll(showAll: Boolean) {
+        showAllFlow.value = showAll
+    }
+
+    fun selectBeacon(candidate: BeaconCandidate) {
+        queryFlow.value = ""
+        safeLaunch(tag = "siteSurveyStart") { monitor.start(candidate.num, candidate.name) }
     }
 
     fun stop() {
@@ -166,3 +192,16 @@ class SiteSurveyViewModel(
         private const val MILLIS_PER_SECOND = 1000L
     }
 }
+
+private fun Node.toCandidate(sendsBeacons: Boolean) = BeaconCandidate(
+    num = num,
+    name = user.long_name.ifBlank { user.short_name.ifBlank { user.id } },
+    shortName = user.short_name,
+    lastHeardSec = lastHeard,
+    snr = snrOrNull,
+    rssi = rssiOrNull,
+    hopsAway = hopsAway,
+    link = BeaconCandidates.link(viaMqtt, hopsAway),
+    isFavorite = isFavorite,
+    sendsBeacons = sendsBeacons,
+)

@@ -63,7 +63,9 @@ private const val TAB_SPOTS = 2
 fun SiteSurveyScreen(viewModel: SiteSurveyViewModel, onNavigateUp: () -> Unit, modifier: Modifier = Modifier) {
     val live by viewModel.live.collectAsStateWithLifecycle()
     val summary by viewModel.summary.collectAsStateWithLifecycle()
-    val nodes by viewModel.nodes.collectAsStateWithLifecycle()
+    val picker by viewModel.picker.collectAsStateWithLifecycle()
+    val query by viewModel.query.collectAsStateWithLifecycle()
+    val showAll by viewModel.showAll.collectAsStateWithLifecycle()
     val scan by viewModel.scan.collectAsStateWithLifecycle()
     val plan by viewModel.radioPlan.collectAsStateWithLifecycle()
     val spots by viewModel.spots.collectAsStateWithLifecycle()
@@ -82,7 +84,11 @@ fun SiteSurveyScreen(viewModel: SiteSurveyViewModel, onNavigateUp: () -> Unit, m
                     LiveTab(
                         live = live,
                         summary = summary,
-                        nodes = nodes,
+                        picker = picker,
+                        query = query,
+                        showAll = showAll,
+                        onQueryChange = viewModel::setQuery,
+                        onShowAllChange = viewModel::setShowAll,
                         onPickBeacon = viewModel::selectBeacon,
                         onChangeBeacon = viewModel::stop,
                         onReset = viewModel::resetReadings,

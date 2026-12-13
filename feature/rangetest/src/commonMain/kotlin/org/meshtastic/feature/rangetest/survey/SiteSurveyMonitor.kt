@@ -50,11 +50,14 @@ import org.meshtastic.feature.rangetest.RangeTestBeacon
 import org.meshtastic.feature.rangetest.RangeTestFix
 import org.meshtastic.feature.rangetest.RangeTestRecorder
 import org.meshtastic.feature.rangetest.RangeTestSignal
+import org.meshtastic.proto.MeshPacket
 
 /** Live state of the survey: the beacon being measured and the readings of the last [SiteSurveyMonitor.WINDOW_MS]. */
 data class SiteSurveyLiveState(
     val beaconNum: Int? = null,
     val beaconName: String? = null,
+    /** Packets from the beacon that came through a relay or MQTT: they say nothing about our spot, so not counted. */
+    val indirectPackets: Int = 0,
     val startedAt: Long? = null,
     val readings: List<SurveyReading> = emptyList(),
     val noise: List<NoiseSample> = emptyList(),
@@ -100,6 +103,10 @@ class SiteSurveyMonitor(
                     serviceRepository.meshPacketFlow
                         .filter { it.from == beaconNum && it.decoded != null }
                         .collect { packet ->
+                            if (!heardDirect(packet)) {
+                                stateFlow.update { it.copy(indirectPackets = it.indirectPackets + 1) }
+                                return@collect
+                            }
                             val beacon = RangeTestBeacon.parse(packet)
                             // The sender's end-of-run notice repeats the last sequence number: not a reading.
                             if (beacon?.isEnd == true) return@collect
@@ -125,7 +132,7 @@ class SiteSurveyMonitor(
 
     /** Forgets the readings so far, for example after moving to a new spot; the beacon stays selected. */
     fun resetReadings() = stateFlow.update {
-        it.copy(readings = emptyList(), noise = emptyList(), startedAt = nowMillis)
+        it.copy(readings = emptyList(), noise = emptyList(), indirectPackets = 0, startedAt = nowMillis)
     }
 
     private suspend fun pollNoiseFloor() {
@@ -183,3 +190,10 @@ class SiteSurveyMonitor(
         private const val MAX_SAMPLES = 600
     }
 }
+
+/**
+ * Only a packet our radio caught straight from the beacon measures this spot. A relayed copy carries the relay's signal
+ * and an MQTT copy none; a sender too old to fill hop_start is taken as direct.
+ */
+internal fun heardDirect(packet: MeshPacket): Boolean =
+    packet.via_mqtt != true && (RangeTestSignal.hops(packet) ?: 0) == 0
