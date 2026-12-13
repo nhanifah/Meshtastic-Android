@@ -252,6 +252,7 @@ private fun rememberMapScreenMapState(
         boxCorner = waypoints.firstCorner,
         locationState = location.state,
         followLocation = location.following,
+        showLocation = true,
         bearingUpdate = location.bearingUpdate,
         // Only when there was nothing stored: a remembered view is the user's own and is not yanked away.
         frameOnNodes = restored.position == null,
@@ -478,7 +479,7 @@ private fun rememberLocationControls(): LocationControls {
 
     val state =
         rememberLocationState(
-            enabled = following,
+            enabled = true,
             provider = rememberDefaultLocationProvider(),
             headingProvider = rememberDefaultHeadingProvider(),
         )
