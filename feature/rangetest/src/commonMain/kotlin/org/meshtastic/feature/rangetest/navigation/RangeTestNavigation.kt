@@ -31,6 +31,7 @@ import org.meshtastic.feature.rangetest.RangeTestViewModel
 import org.meshtastic.feature.rangetest.RangeTestWizardViewModel
 import org.meshtastic.feature.rangetest.analysis.RangeTestDashboardViewModel
 import org.meshtastic.feature.rangetest.importer.RangeTestImportViewModel
+import org.meshtastic.feature.rangetest.survey.SiteSurveyViewModel
 import org.meshtastic.feature.rangetest.ui.RangeTestDashboardScreen
 import org.meshtastic.feature.rangetest.ui.RangeTestImportScreen
 import org.meshtastic.feature.rangetest.ui.RangeTestMapScreen
@@ -38,6 +39,7 @@ import org.meshtastic.feature.rangetest.ui.RangeTestReceiverScreen
 import org.meshtastic.feature.rangetest.ui.RangeTestScreen
 import org.meshtastic.feature.rangetest.ui.RangeTestSenderScreen
 import org.meshtastic.feature.rangetest.ui.RangeTestWizardScreen
+import org.meshtastic.feature.rangetest.ui.survey.SiteSurveyScreen
 
 /** Registers the Range Test screens into the Navigation 3 entry provider. */
 fun EntryProviderScope<NavKey>.rangeTestGraph(backStack: NavBackStack<NavKey>) {
@@ -51,6 +53,13 @@ fun EntryProviderScope<NavKey>.rangeTestGraph(backStack: NavBackStack<NavKey>) {
             onOpenMap = { sessionId -> backStack.add(RangeTestRoute.RangeTestMap(sessionId)) },
             onOpenDashboard = { sessionId -> backStack.add(RangeTestRoute.RangeTestDashboard(sessionId)) },
             onImportFile = { uri -> backStack.add(RangeTestRoute.RangeTestImport(uri)) },
+            onOpenSiteSurvey = { backStack.add(RangeTestRoute.SiteSurvey) },
+        )
+    }
+    entry<RangeTestRoute.SiteSurvey> {
+        SiteSurveyScreen(
+            viewModel = koinViewModel<SiteSurveyViewModel>(),
+            onNavigateUp = dropUnlessResumed { backStack.removeLastOrNull() },
         )
     }
     rangeTestAnalysisEntries(backStack)

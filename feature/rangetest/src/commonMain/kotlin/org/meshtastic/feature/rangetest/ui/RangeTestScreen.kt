@@ -72,6 +72,8 @@ import org.meshtastic.core.resources.range_test_sending_done
 import org.meshtastic.core.resources.range_test_sending_status
 import org.meshtastic.core.resources.range_test_sent
 import org.meshtastic.core.resources.range_test_target_all
+import org.meshtastic.core.resources.site_survey_hub_button
+import org.meshtastic.core.resources.site_survey_hub_hint
 import org.meshtastic.core.ui.icon.BarChart
 import org.meshtastic.core.ui.icon.CellTower
 import org.meshtastic.core.ui.icon.Delete
@@ -103,6 +105,7 @@ fun RangeTestScreen(
     onOpenDashboard: (Long) -> Unit,
     onImportFile: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenSiteSurvey: () -> Unit = {},
 ) {
     val recorder by viewModel.recorderState.collectAsStateWithLifecycle()
     val sender by viewModel.senderState.collectAsStateWithLifecycle()
@@ -144,6 +147,7 @@ fun RangeTestScreen(
                 }
             }
             item { ImportButton(onImportFile, Modifier.widthIn(max = CONTENT_MAX_WIDTH)) }
+            item { SiteSurveyButton(onOpenSiteSurvey, Modifier.widthIn(max = CONTENT_MAX_WIDTH)) }
             item { HistoryHeader(sessions.isEmpty(), Modifier.widthIn(max = CONTENT_MAX_WIDTH)) }
             items(sessions, key = { it.id }) { session ->
                 SessionRow(
@@ -175,6 +179,18 @@ private fun HistoryHeader(empty: Boolean, modifier: Modifier = Modifier) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 8.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun SiteSurveyButton(onOpen: () -> Unit, modifier: Modifier = Modifier) {
+    OutlinedButton(onClick = onOpen, modifier = modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Icon(MeshtasticIcons.CellTower, contentDescription = null, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.size(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(Res.string.site_survey_hub_button))
+            Text(stringResource(Res.string.site_survey_hub_hint), style = MaterialTheme.typography.bodySmall)
         }
     }
 }

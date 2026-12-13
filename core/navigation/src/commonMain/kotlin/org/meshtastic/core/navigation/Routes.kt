@@ -292,4 +292,7 @@ sealed interface RangeTestRoute : Route {
 
     /** Session statistics, PDR and charts of one receiver session (recorded or imported). */
     @Serializable data class RangeTestDashboard(val sessionId: Long) : RangeTestRoute
+
+    /** Site Survey: live link margin to a beacon, channel-slot noise scan and ranked spots. */
+    @Serializable data object SiteSurvey : RangeTestRoute
 }

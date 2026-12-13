@@ -28,6 +28,7 @@ import org.meshtastic.feature.rangetest.importer.rangeTestImportDirectory
 import org.meshtastic.feature.rangetest.importer.rangeTestImportFileSystem
 import org.meshtastic.feature.rangetest.prediction.PredictionOsm
 import org.meshtastic.feature.rangetest.prediction.PredictionTerrain
+import org.meshtastic.feature.rangetest.survey.SiteSurveySpotStore
 
 @Module
 @ComponentScan("org.meshtastic.feature.rangetest")
@@ -61,7 +62,17 @@ class FeatureRangeTestModule {
         return PredictionOsm(http, PredictionOsm.cache(rangeTestImportFileSystem(), dir), dispatchers.io) { nowMillis }
     }
 
+    /** Site survey spots sit next to the imports, in the same app-private storage. */
+    @Single
+    fun provideSiteSurveySpotStore(dispatchers: CoroutineDispatchers): SiteSurveySpotStore {
+        val imports = rangeTestImportDirectory()
+        val file = (imports.parent ?: imports) / SITE_SURVEY_DIR / SITE_SURVEY_SPOTS_FILE
+        return SiteSurveySpotStore(rangeTestImportFileSystem(), file, dispatchers.io)
+    }
+
     private companion object {
+        const val SITE_SURVEY_DIR = "survey"
+        const val SITE_SURVEY_SPOTS_FILE = "spots.json"
         const val PREDICTION_TERRAIN_DIR = "terrain"
         const val PREDICTION_OSM_DIR = "osm"
     }
