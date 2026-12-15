@@ -94,6 +94,8 @@ val configureCodec2Desktop by
             "-DCMAKE_BUILD_TYPE=Release",
             "-DJNI_INCLUDE_ROOT=${File(System.getProperty("java.home"), "include").absolutePath}",
         )
+        // Visual Studio's own compiler has no C99 variable-length arrays, which Codec2 uses; clang-cl does.
+        if (isWindowsHost) args("-T", "ClangCL")
     }
 
 val buildCodec2Desktop by

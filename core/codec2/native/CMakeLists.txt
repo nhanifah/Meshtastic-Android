@@ -35,6 +35,12 @@ add_library(codec2_vendored STATIC
 target_include_directories(codec2_vendored PUBLIC ${C2})
 # Upstream code; its warnings are not ours to fix.
 if(MSVC)
+    # Codec2 uses C99 variable-length arrays, which cl.exe rejects: the Windows build selects the ClangCL toolset
+    # (see :core:codec2's configureCodec2Desktop). M_PI comes from <math.h> only with _USE_MATH_DEFINES there.
+    if(NOT CMAKE_C_COMPILER_ID STREQUAL "Clang")
+        message(FATAL_ERROR "Codec2 needs clang-cl on Windows (C99 VLAs); configure with -T ClangCL")
+    endif()
+    target_compile_definitions(codec2_vendored PRIVATE _USE_MATH_DEFINES)
     target_compile_options(codec2_vendored PRIVATE /w)
 else()
     target_compile_options(codec2_vendored PRIVATE -w -fvisibility=hidden)
