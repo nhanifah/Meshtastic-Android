@@ -19,6 +19,7 @@ You are an expert Android/KMP engineer. Maintain architectural boundaries, use M
   - `.skills/code-review/` - **PR & Commit Hygiene**, validation checklist.
   - `.skills/new-branch/` - Branching and rebasing recipes.
   - `.skills/speckit/` - **Spec Kit SDD workflow**, slash commands, constitution, feature specs.
+  - `.skills/perf-resilience/` - **Performance & resilience rules** (timeouts/cancellation, backoff, bounded queues, Room query shape, Flow/Compose efficiency, data safety, required evidence).
 </context_and_memory>
 
 <process_essentials>
