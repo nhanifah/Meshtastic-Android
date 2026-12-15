@@ -18,13 +18,13 @@
 
 package org.meshtastic.feature.voice
 
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
 import org.meshtastic.core.codec2.CODEC2_SAMPLE_RATE_HZ
+import org.meshtastic.core.common.util.ioDispatcher
 import javax.sound.sampled.AudioFormat
 import javax.sound.sampled.AudioSystem
 import javax.sound.sampled.LineUnavailableException
@@ -71,7 +71,7 @@ private object JvmVoiceAudio : VoiceAudio {
             line.close()
         }
     }
-        .flowOn(Dispatchers.IO)
+        .flowOn(ioDispatcher)
 
     override fun openOutput(): VoiceAudioOut {
         val (line, rate) =

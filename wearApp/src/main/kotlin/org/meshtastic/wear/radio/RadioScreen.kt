@@ -61,7 +61,7 @@ fun RadioScreen(modifier: Modifier = Modifier) {
     HorizontalPagerScaffold(pagerState = pagerState, modifier = modifier) {
         HorizontalPager(state = pagerState) { index ->
             AnimatedPage(pageIndex = index, pagerState = pagerState) {
-                ScreenScaffold { pages.getOrNull(index)?.let { OledPage(it) } }
+                ScreenScaffold { pages.getOrNull(index)?.let { page -> OledPage(page) } }
             }
         }
     }

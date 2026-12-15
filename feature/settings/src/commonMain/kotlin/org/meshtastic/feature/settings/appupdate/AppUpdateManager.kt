@@ -133,12 +133,15 @@ class AppUpdateManager(
     /** Starts the installer; the state stays ready so the user can try again after granting permission. */
     suspend fun install(): AppUpdateInstallResult? {
         val ready = stateFlow.value as? AppUpdateState.ReadyToInstall ?: return null
-        return runCatching { installer.install(ready.update) }
-            .onFailure { e ->
-                Logger.w(e) { "Could not start the update installer" }
-                stateFlow.value = AppUpdateState.Failed(e.message ?: e::class.simpleName.orEmpty(), ready.release)
-            }
-            .getOrNull()
+        return try {
+            installer.install(ready.update)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+            Logger.w(e) { "Could not start the update installer" }
+            stateFlow.value = AppUpdateState.Failed(e.message ?: e::class.simpleName.orEmpty(), ready.release)
+            null
+        }
     }
 
     fun openReleasePage(release: AppUpdateRelease?) =

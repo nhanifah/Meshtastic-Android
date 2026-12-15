@@ -34,7 +34,7 @@ class TrailReceptionTest {
         SelectedTrailPoint(sender, TrailPoint(latitude = -6.30, longitude = 106.8, timeSeconds = 1, reception))
 
     @Test
-    fun `a packet records its hops, last relay byte and signal`() {
+    fun `a packet records its hops and last relay byte and signal`() {
         val packet =
             MeshPacket.Builder()
                 .also {
@@ -110,7 +110,7 @@ class TrailReceptionTest {
     }
 
     @Test
-    fun `mqtt, own and unrecorded fixes draw no line`() {
+    fun `mqtt and own and unrecorded fixes draw no line`() {
         assertEquals(ReceptionRoute.Mqtt, receptionPath(fix(PointReception(viaMqtt = true)), listOf(us), us).route)
         assertEquals(ReceptionRoute.Unknown, receptionPath(fix(PointReception()), listOf(us), us).route)
         val own = SelectedTrailPoint(us.num, TrailPoint(-6.0, 106.75, 1))

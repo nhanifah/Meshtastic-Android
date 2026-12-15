@@ -62,6 +62,7 @@ private data class OwnFix(val position: Pair<Double, Double>?, val source: OwnPo
  * GPS and barometer, and the target node's last reported position. Whatever the phone cannot sense, the user types in.
  * Sensors run only while the screen is collecting.
  */
+@Suppress("LongParameterList") // One provider per sensor the screen reads; grouping them would only hide them.
 @KoinViewModel
 class YagiPointingViewModel(
     @InjectedParam val destNum: Int,
@@ -195,7 +196,7 @@ class YagiPointingViewModel(
 
         return YagiPointingUiState(
             targetName =
-            target?.let { n -> n.effectiveLongName.ifBlank { n.user.short_name.ifBlank { "${n.num}" } } } ?: "",
+            target?.let { n -> n.effectiveLongName.ifBlank { n.user.short_name.ifBlank { "${n.num}" } } }.orEmpty(),
             hasTargetPosition = targetPos != null,
             hasTargetAltitude = targetAlt != null,
             warnings = buildWarnings(env.location, fix.source),

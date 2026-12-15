@@ -52,6 +52,7 @@ data class RangeTestMapPoint(
  * [version] changes whenever the content does, so renderers can rebuild their bitmap only when needed (an [IntArray]
  * has no value equality).
  */
+@Suppress("LongParameterList") // The raster and the box it covers; splitting them would split one value.
 class RangeTestHeatRaster(
     val width: Int,
     val height: Int,

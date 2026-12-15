@@ -119,9 +119,6 @@ class VoiceService(
     val maxNoteSeconds: Int
         get() = prefs.maxNoteSeconds.value.coerceIn(MIN_NOTE_SECONDS, MAX_NOTE_SECONDS)
 
-    private val links: VoiceLinks
-        get() = VoiceLinks(mqttReady = mqtt.status.value.connected, radioReady = lora.radioReady.value)
-
     private val myNum: Int
         get() = identity.nodeNum.value
 

@@ -24,7 +24,6 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -33,6 +32,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
 import org.meshtastic.core.codec2.CODEC2_SAMPLE_RATE_HZ
+import org.meshtastic.core.common.util.ioDispatcher
 
 private const val DRAIN_POLL_MS = 20L
 private const val DRAIN_SLACK_MS = 1_500L
@@ -87,7 +87,7 @@ private object AndroidVoiceAudio : VoiceAudio {
             record.release()
         }
     }
-        .flowOn(Dispatchers.IO)
+        .flowOn(ioDispatcher)
 
     override fun openOutput(): VoiceAudioOut {
         val minBytes =

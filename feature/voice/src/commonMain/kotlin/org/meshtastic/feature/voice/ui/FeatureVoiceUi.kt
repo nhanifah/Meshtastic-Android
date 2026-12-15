@@ -53,6 +53,7 @@ object FeatureVoiceUi : VoiceUi {
  * Starts the voice engine once the app's UI is up, so voice notes and push-to-talk are heard on every screen and keep
  * being heard (application scope) after the app goes to the background. Call it once near the root of the app.
  */
+@Suppress("UnnecessaryLaunchedEffect") // Starts the engine once per service, not on every recomposition.
 @Composable
 fun StartVoiceEngine() {
     val service = koinInject<VoiceService>()

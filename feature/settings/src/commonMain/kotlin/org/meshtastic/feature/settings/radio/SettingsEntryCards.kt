@@ -68,6 +68,7 @@ internal fun RangeTestEntryCard(onClick: () -> Unit) {
 }
 
 /** Opens the App update screen; says when a newer build is waiting. Checks quietly at most every few hours. */
+@Suppress("UnnecessaryLaunchedEffect") // A staleness check each time the card enters composition, not on recomposition.
 @Composable
 internal fun AppUpdateEntryCard(onClick: () -> Unit) {
     val manager = koinInject<AppUpdateManager>()

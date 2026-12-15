@@ -20,6 +20,7 @@ import android.app.Application
 import co.touchlab.kermit.Logger
 import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.Wearable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
@@ -156,22 +157,33 @@ class WearPhoneRelayLink(private val context: Application, private val scope: Ap
         if (opened) stateFlow.value = state
     }
 
-    private suspend fun findPhone(): String? = runCatching {
-        val nodes =
-            capabilityClient
-                .getCapability(PhoneRelayProtocol.PHONE_CAPABILITY, CapabilityClient.FILTER_REACHABLE)
-                .await()
-                .nodes
-        (nodes.firstOrNull { it.isNearby } ?: nodes.firstOrNull())?.id
-    }
-        .onFailure { Logger.w { "Phone relay could not look for the phone: ${it.message}" } }
-        .getOrNull()
+    @Suppress("TooGenericExceptionCaught") // Play services surfaces every failure as an unchecked exception.
+    private suspend fun findPhone(): String? =
+        try {
+            val nodes =
+                capabilityClient
+                    .getCapability(PhoneRelayProtocol.PHONE_CAPABILITY, CapabilityClient.FILTER_REACHABLE)
+                    .await()
+                    .nodes
+            (nodes.firstOrNull { it.isNearby } ?: nodes.firstOrNull())?.id
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.w { "Phone relay could not look for the phone: ${e.message}" }
+            null
+        }
 
-    private suspend fun sendTo(nodeId: String, path: String, payload: ByteArray): Boolean = runCatching {
-        messageClient.sendMessage(nodeId, path, payload).await()
-    }
-        .onFailure { Logger.w { "Phone relay send failed: ${it.message}" } }
-        .isSuccess
+    @Suppress("TooGenericExceptionCaught") // Play services surfaces every failure as an unchecked exception.
+    private suspend fun sendTo(nodeId: String, path: String, payload: ByteArray): Boolean =
+        try {
+            messageClient.sendMessage(nodeId, path, payload).await()
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.w { "Phone relay send failed: ${e.message}" }
+            false
+        }
 
     private companion object {
         const val FRAME_BUFFER = 4096

@@ -152,7 +152,7 @@ class TacticalUnitsTest {
     }
 
     @Test
-    fun `our own report carries our uid, team and role`() {
+    fun `our own report carries our uid team and role`() {
         val node =
             Node(
                 num = 1,

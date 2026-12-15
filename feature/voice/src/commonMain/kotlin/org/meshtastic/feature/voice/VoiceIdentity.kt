@@ -30,7 +30,7 @@ import org.meshtastic.core.repository.VoicePrefs
  * while the radio is out of reach. 0 means no radio was ever connected; voice is then unavailable.
  */
 @Single
-class VoiceIdentity(nodeRepository: NodeRepository, private val prefs: VoicePrefs, scope: ApplicationCoroutineScope) {
+class VoiceIdentity(nodeRepository: NodeRepository, prefs: VoicePrefs, scope: ApplicationCoroutineScope) {
     val nodeNum: StateFlow<Int> =
         combine(nodeRepository.myNodeInfo, prefs.lastNodeNum) { info, last ->
             val live = info?.myNodeNum ?: 0

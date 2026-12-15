@@ -251,8 +251,9 @@ class OfflineTerrainRepositoryTest {
         // Cancelling from the collector instead raced the download: on a fast machine the whole region could finish
         // and swap in before the cancellation reached it.
         lateinit var downloadJob: Job
-        val repository =
-            repositoryWith { ScriptedArchive(payload = 9) { fetch -> if (fetch == 2) downloadJob.cancel() } }
+        val repository = repositoryWith {
+            ScriptedArchive(payload = 9) { fetch -> if (fetch == 2) downloadJob.cancel() }
+        }
         repository.refresh()
         downloadJob = launch { repository.download(tinyBounds, reDownloadZoom).collect {} }
         downloadJob.join()

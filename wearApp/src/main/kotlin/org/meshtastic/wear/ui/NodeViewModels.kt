@@ -102,7 +102,7 @@ data class NodeDetailState(
 
 @KoinViewModel
 class NodeDetailViewModel(
-    @InjectedParam private val nodeNum: Int,
+    @InjectedParam nodeNum: Int,
     nodeRepository: NodeRepository,
     locationProvider: PhoneLocationProvider,
     unitsProvider: LocaleUnitsProvider,

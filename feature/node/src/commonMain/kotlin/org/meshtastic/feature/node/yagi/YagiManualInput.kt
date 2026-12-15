@@ -201,7 +201,7 @@ private fun NumberField(
     modifier: Modifier = Modifier.fillMaxWidth(),
     auto: String? = null,
 ) {
-    var text by rememberSaveable { mutableStateOf(value?.let(::plain) ?: "") }
+    var text by rememberSaveable { mutableStateOf(value?.let(::plain).orEmpty()) }
     OutlinedTextField(
         value = text,
         onValueChange = { input ->

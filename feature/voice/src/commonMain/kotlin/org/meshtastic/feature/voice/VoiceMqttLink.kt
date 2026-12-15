@@ -187,7 +187,18 @@ class VoiceMqttLink(
         } finally {
             session = null
             statusFlow.value = statusFlow.value.copy(connected = false)
-            withContext(NonCancellable) { runCatching { client.close() } }
+            withContext(NonCancellable) { closeQuietly { client.close() } }
+        }
+    }
+
+    /** Runs [close], logging a failure instead of letting it replace the error that ended the session. */
+    private suspend fun closeQuietly(close: suspend () -> Unit) {
+        try {
+            close()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (@Suppress("TooGenericExceptionCaught") closeFailure: Exception) {
+            Logger.d { "Voice MQTT close failed: ${closeFailure::class.simpleName}" }
         }
     }
 

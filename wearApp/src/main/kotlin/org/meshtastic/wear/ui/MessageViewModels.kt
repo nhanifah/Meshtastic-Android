@@ -19,6 +19,7 @@ package org.meshtastic.wear.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import co.touchlab.kermit.Logger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -55,8 +56,8 @@ data class WatchContact(
 
 @KoinViewModel
 class ContactsViewModel(
-    private val packetRepository: PacketRepository,
-    private val nodeRepository: NodeRepository,
+    packetRepository: PacketRepository,
+    nodeRepository: NodeRepository,
     radioConfigRepository: RadioConfigRepository,
 ) : ViewModel() {
     val contacts: StateFlow<List<WatchContact>> =
@@ -99,7 +100,7 @@ class ContactsViewModel(
 class ConversationViewModel(
     @InjectedParam private val contactKey: String,
     private val packetRepository: PacketRepository,
-    private val nodeRepository: NodeRepository,
+    nodeRepository: NodeRepository,
     private val sendMessageUseCase: SendMessageUseCase,
     private val activeConversationTracker: ActiveConversationTracker,
     quickChatActionRepository: QuickChatActionRepository,
@@ -149,8 +150,13 @@ class ConversationViewModel(
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
         viewModelScope.launch {
-            runCatching { sendMessageUseCase(trimmed, contactKey) }
-                .onFailure { Logger.w(it) { "Watch could not send a message" } }
+            try {
+                sendMessageUseCase(trimmed, contactKey)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                Logger.w(e) { "Watch could not send a message" }
+            }
         }
     }
 

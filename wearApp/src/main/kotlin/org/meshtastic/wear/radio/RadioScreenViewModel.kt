@@ -103,7 +103,8 @@ class RadioScreenViewModel(
             val myNum = snapshot.ourNode?.num
             val primary = channelSet.primaryChannel
             val message = packet?.let {
-                val sender = if (it.isFromLocal(myNum)) snapshot.ourNode else nodeRepository.getNode(it.from ?: "")
+                val sender =
+                    if (it.isFromLocal(myNum)) snapshot.ourNode else nodeRepository.getNode(it.from.orEmpty())
                 LastMessage(
                     from = sender?.user?.short_name?.ifBlank { null } ?: sender?.user?.long_name ?: "?",
                     text = it.text.orEmpty(),

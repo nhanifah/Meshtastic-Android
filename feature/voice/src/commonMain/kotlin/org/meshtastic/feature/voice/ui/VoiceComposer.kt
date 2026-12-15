@@ -203,6 +203,8 @@ internal fun VoiceRecordButton(contactKey: String, modifier: Modifier = Modifier
                     down.consume()
                     viewModel.startNote(currentKey)
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    // The catch rethrows: it only ends the note before the gesture's cancellation propagates.
+                    @Suppress("SuspendFunSwallowedCancellation")
                     val outcome =
                         try {
                             trackHold(
@@ -388,6 +390,7 @@ internal fun VoiceLiveBanner(contactKey: String, modifier: Modifier = Modifier) 
     }
 
     val talker = talkers[contactKey]
+    val currentNotice = notice
     val talking = state as? ComposerVoiceState.Talking
     val text =
         when {
@@ -405,7 +408,7 @@ internal fun VoiceLiveBanner(contactKey: String, modifier: Modifier = Modifier) 
 
             mic.status == PermissionStatus.PERMANENTLY_DENIED -> stringResource(Res.string.voice_mic_permission)
 
-            notice != null -> stringResource(notice!!.message)
+            currentNotice != null -> stringResource(currentNotice.message)
 
             else -> return
         }

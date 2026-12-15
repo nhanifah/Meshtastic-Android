@@ -100,6 +100,7 @@ fun YagiPointingScreen(viewModel: YagiPointingViewModel, onNavigateUp: () -> Uni
     }
 }
 
+@Suppress("UnnecessaryLaunchedEffect") // One haptic as the antenna comes on target, not one per recomposition.
 @Composable
 private fun YagiPointingContent(state: YagiPointingUiState, actions: YagiInputActions, modifier: Modifier = Modifier) {
     val haptics = LocalHapticFeedback.current

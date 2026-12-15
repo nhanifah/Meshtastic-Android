@@ -73,6 +73,7 @@ fun ContactsScreen(onOpen: (String) -> Unit) {
     }
 }
 
+@Suppress("UnnecessaryLaunchedEffect") // Marks read once per newest message, not on every recomposition.
 @Composable
 fun ConversationScreen(contactKey: String) {
     val viewModel: ConversationViewModel = koinViewModel(key = contactKey) { parametersOf(contactKey) }

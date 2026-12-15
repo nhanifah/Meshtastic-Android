@@ -226,6 +226,7 @@ fun RangeTestPickScreen(onPick: () -> Unit) {
  * The receiving side, made for aiming a directional antenna: the last SNR fills the screen, coloured by signal band,
  * and the watch taps the wrist on every beacon heard.
  */
+@Suppress("UnnecessaryLaunchedEffect") // One wrist tap per beacon heard, not one per recomposition.
 @Composable
 fun RangeTestRecordScreen(modifier: Modifier = Modifier) {
     val viewModel: WatchRangeTestViewModel = koinViewModel()

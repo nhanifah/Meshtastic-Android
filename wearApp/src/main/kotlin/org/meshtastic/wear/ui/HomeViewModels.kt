@@ -118,7 +118,7 @@ data class FoundRadio(val name: String, val address: String)
 @KoinViewModel
 class ConnectionViewModel(
     private val radioController: RadioController,
-    private val radioInterfaceService: RadioInterfaceService,
+    radioInterfaceService: RadioInterfaceService,
     private val bleScanner: BleScanner,
 ) : ViewModel() {
     val mode: StateFlow<LinkMode> =
