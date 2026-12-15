@@ -106,7 +106,19 @@ val generateBuildConfig =
         outputDir.set(buildConfigOutputDir.map { it.dir("org/meshtastic/desktop") })
     }
 
-sourceSets.main { kotlin.srcDir(generateBuildConfig.map { buildConfigOutputDir }) }
+// The JSON snapshots Android ships under assets/ (hardware list, firmware releases, device links, …), bundled as
+// classpath resources under bundled/ so the desktop app seeds the same data on a first launch without internet.
+val bundledAssetsDir = layout.buildDirectory.dir("generated/bundled-assets")
+val syncBundledAssets by
+    tasks.registering(Sync::class) {
+        from(layout.projectDirectory.dir("../androidApp/src/main/assets")) { include("*.json") }
+        into(bundledAssetsDir.map { it.dir("bundled") })
+    }
+
+sourceSets.main {
+    kotlin.srcDir(generateBuildConfig.map { buildConfigOutputDir })
+    resources.srcDir(syncBundledAssets.map { bundledAssetsDir.get() })
+}
 
 // ── ProGuard configuration ───────────────────────────────────────────────────
 // compose-jb's standalone ProGuard task does NOT auto-include

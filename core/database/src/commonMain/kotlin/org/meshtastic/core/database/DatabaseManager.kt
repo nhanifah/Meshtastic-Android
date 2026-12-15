@@ -755,8 +755,26 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
      */
     private fun newDatabase(dbName: String): MeshtasticDatabase {
         val isFirstBuild = synchronized(builtDbNamesLock) { builtDbNames.add(dbName) }
-        if (isFirstBuild) applyPendingRestore(dbName)
+        if (isFirstBuild) {
+            applyPendingRestore(dbName)
+            moveForeignSchemaAside(dbName)
+        }
         return buildDatabase(dbName)
+    }
+
+    /**
+     * Moves [dbName] aside when another schema line wrote it (see [SchemaLineage]): upstream Meshtastic, sharing the
+     * data directory or through a restored backup. Room would otherwise fail every query on it. Only on a name's first
+     * build, when nothing holds its files. Tests with in-memory databases override it.
+     */
+    protected open fun moveForeignSchemaAside(dbName: String) {
+        val file = databaseFileFor(dbName)
+        val stamp = if (getFileSystem().exists(file)) SchemaLineage.readStamp(file.toString()) else null
+        if (stamp == null || !SchemaLineage.isForeign(stamp)) return
+        moveDatabaseFilesAside(dbName, "$CORRUPT_ASIDE_MARKER$FOREIGN_SCHEMA_TAG$nowMillis")
+        Logger.w {
+            "Moved ${anonymizeDbName(dbName)} aside: schema v${stamp.version} is another app's, not this build's"
+        }
     }
 
     /** Swaps a staged restore into place for [dbName]. Tests override it: in-memory databases have no files. */
@@ -1928,6 +1946,9 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
 
         /** Suffix of the [markCorruptForNextOpen] marker; it carries [CORRUPT_ASIDE_MARKER] so listings skip it. */
         private const val CORRUPT_PENDING_SUFFIX = "${CORRUPT_ASIDE_MARKER}pending"
+
+        /** Tags a file moved aside by [moveForeignSchemaAside], after [CORRUPT_ASIDE_MARKER] so listings skip it. */
+        private const val FOREIGN_SCHEMA_TAG = "foreign-schema-"
 
         /**
          * A main database file in the database directory, so each database appears once: not a Room sidecar

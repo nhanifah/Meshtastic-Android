@@ -28,6 +28,7 @@ import io.ktor.client.request.header
 import io.ktor.http.HttpHeaders
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
+import okio.source
 import org.koin.core.annotation.Module
 import org.koin.core.annotation.Single
 import org.meshtastic.core.ble.BleConnectionFactory
@@ -159,6 +160,9 @@ class DesktopRuntimeModule {
         }
     }
 
-    /** Desktop has no bundled Android assets; repositories seed from the network instead. */
-    @Single fun bundledAssetReader(): BundledAssetReader = BundledAssetReader { null }
+    /** The Android assets' JSON snapshots, bundled as classpath resources under `bundled/` by the build. */
+    @Single
+    fun bundledAssetReader(): BundledAssetReader = BundledAssetReader { name ->
+        DesktopRuntimeModule::class.java.getResourceAsStream("/bundled/$name")?.source()
+    }
 }

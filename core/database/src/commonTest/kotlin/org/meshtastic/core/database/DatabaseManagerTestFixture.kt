@@ -149,6 +149,9 @@ abstract class DatabaseManagerTestFixture {
             restoredDbNames += dbName
         }
 
+        /** In-memory databases have no file for another app to have written. */
+        override fun moveForeignSchemaAside(dbName: String) = Unit
+
         /** In-memory databases have no files beside them, so corruption marks live here. */
         val corruptMarks = mutableSetOf<String>()
 

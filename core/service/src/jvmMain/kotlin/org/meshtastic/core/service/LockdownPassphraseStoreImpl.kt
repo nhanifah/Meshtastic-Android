@@ -28,7 +28,8 @@ import javax.crypto.SecretKey
  * File-backed encrypted passphrase store for JVM/Desktop.
  *
  * Each passphrase entry is an AES-256-GCM `.enc` file under `$MESHTASTIC_DATA_DIR/lockdown/` (default:
- * `~/.meshtastic/lockdown/`), keyed by a sanitized device address; see [DesktopKeystoreCipher] for the key handling.
+ * `~/.meshtastic-fork/lockdown/`), keyed by a sanitized device address; see [DesktopKeystoreCipher] for the key
+ * handling.
  */
 @Single(binds = [LockdownPassphraseStore::class])
 @Suppress("TooGenericExceptionCaught")

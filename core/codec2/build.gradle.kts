@@ -34,16 +34,20 @@ val codec2NativeSrc = layout.projectDirectory.dir("native")
 val codec2HostBuild = layout.buildDirectory.dir("codec2-host")
 val codec2HostResources = layout.buildDirectory.dir("generated/codec2-resources")
 
+// Windows names the binary cmake.exe: looking only for "cmake" there skipped Codec2 on every Windows build.
+val cmakeNames = listOf("cmake", "cmake.exe")
+
+fun cmakeIn(dir: File): File? = cmakeNames.map { File(dir, it) }.firstOrNull { it.isFile && it.canExecute() }
+
 val cmakeExecutable: String =
     providers.gradleProperty("codec2.cmake").orNull
         ?: listOfNotNull(System.getenv("ANDROID_HOME"), System.getenv("ANDROID_SDK_ROOT"))
-            .map { File(it, "cmake/4.1.2/bin/cmake") }
-            .firstOrNull { it.canExecute() }
+            .firstNotNullOfOrNull { cmakeIn(File(it, "cmake/4.1.2/bin")) }
             ?.absolutePath
         ?: (System.getenv("PATH") ?: "")
             .split(File.pathSeparator)
-            .map { File(it, "cmake") }
-            .firstOrNull { it.canExecute() }
+            .filter { it.isNotBlank() }
+            .firstNotNullOfOrNull { cmakeIn(File(it)) }
             ?.absolutePath
         ?: "cmake"
 val cmakeFound = File(cmakeExecutable).canExecute()

@@ -183,6 +183,8 @@ class DatabaseManagerPendingRouteRecoveryJvmTest {
     ) : DatabaseManager(datastore, testDispatchers) {
         override fun applyPendingRestore(dbName: String) = Unit
 
+        override fun moveForeignSchemaAside(dbName: String) = Unit
+
         override fun buildDatabase(dbName: String): MeshtasticDatabase = Room.databaseBuilder<MeshtasticDatabase>(
             name = (persistentDir / "$dbName.db").toString(),
             factory = { MeshtasticDatabaseConstructor.initialize() },

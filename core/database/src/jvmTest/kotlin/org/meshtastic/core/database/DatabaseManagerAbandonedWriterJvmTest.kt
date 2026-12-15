@@ -237,6 +237,8 @@ class DatabaseManagerAbandonedWriterJvmTest {
     ) : DatabaseManager(datastore, dispatchers) {
         override fun applyPendingRestore(dbName: String) = Unit
 
+        override fun moveForeignSchemaAside(dbName: String) = Unit
+
         var withDbTimeoutMillisForTest: Long = DatabaseManager.WITH_DB_TIMEOUT_MS
 
         override val withDbTimeoutMillis: Long

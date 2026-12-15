@@ -24,6 +24,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.room3.Room
 import androidx.room3.RoomDatabase
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import co.touchlab.kermit.Logger
 import okio.FileSystem
 import okio.Path
 import okio.Path.Companion.toPath
@@ -32,14 +33,48 @@ import java.io.File
 
 /**
  * Resolves the desktop data directory for persistent storage (DataStore files, Room database). Defaults to
- * `~/.meshtastic/`. Override via `MESHTASTIC_DATA_DIR` environment variable.
+ * `~/.meshtastic-fork/`. Override via `MESHTASTIC_DATA_DIR` environment variable.
  *
  * Shared between `core:database` and `desktop` module to ensure all persistent data is co-located.
+ *
+ * Not upstream's `~/.meshtastic/`: the official Meshtastic Desktop writes its own schema there under the same version
+ * numbers (see [SchemaLineage]), so the two apps sharing it lock each other out of the database. On the first launch
+ * this build copies whatever it finds there, leaving the original to the official app.
  */
 fun desktopDataDir(): String {
     val override = System.getenv("MESHTASTIC_DATA_DIR")
     if (!override.isNullOrBlank()) return override
-    return System.getProperty("user.home") + "/.meshtastic"
+    return defaultDataDir
+}
+
+private const val DATA_DIR_NAME = ".meshtastic-fork"
+private const val SHARED_DATA_DIR_NAME = ".meshtastic"
+
+private val defaultDataDir: String by lazy {
+    val home = File(System.getProperty("user.home"))
+    val dir = File(home, DATA_DIR_NAME)
+    if (!dir.exists()) adoptSharedDataDir(File(home, SHARED_DATA_DIR_NAME), dir)
+    dir.absolutePath
+}
+
+/**
+ * Copies the data directory this build shared with the official app into [target], so settings, keys and device
+ * databases carry over. Copied to a sibling first and renamed, so an interrupted copy is retried, never half-used.
+ * Databases the official app wrote come along too and are moved aside by [SchemaLineage] when they first open.
+ */
+@Suppress("TooGenericExceptionCaught") // A failed copy only means starting with an empty directory.
+private fun adoptSharedDataDir(shared: File, target: File) {
+    if (!shared.isDirectory) return
+    val staging = File(target.parentFile, "${target.name}.copying")
+    try {
+        staging.deleteRecursively()
+        shared.copyRecursively(staging, overwrite = true)
+        if (!staging.renameTo(target)) error("could not rename ${staging.name} to ${target.name}")
+        Logger.i { "Copied the shared data directory into ${target.name}" }
+    } catch (e: Exception) {
+        Logger.w(e) { "Could not copy the shared data directory; starting with an empty one" }
+        staging.deleteRecursively()
+    }
 }
 
 /** Returns a [RoomDatabase.Builder] configured for JVM/Desktop with the given [dbName]. */
