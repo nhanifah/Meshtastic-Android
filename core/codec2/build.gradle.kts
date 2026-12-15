@@ -39,16 +39,21 @@ val cmakeNames = listOf("cmake", "cmake.exe")
 
 fun cmakeIn(dir: File): File? = cmakeNames.map { File(dir, it) }.firstOrNull { it.isFile && it.canExecute() }
 
+val sdkCmake: File? =
+    listOfNotNull(System.getenv("ANDROID_HOME"), System.getenv("ANDROID_SDK_ROOT"))
+        .firstNotNullOfOrNull { cmakeIn(File(it, "cmake/4.1.2/bin")) }
+val pathCmake: File? =
+    (System.getenv("PATH") ?: "")
+        .split(File.pathSeparator)
+        .filter { it.isNotBlank() }
+        .firstNotNullOfOrNull { cmakeIn(File(it)) }
+
+// On Windows the SDK's CMake falls back to NMake, which is only on PATH inside a Visual Studio developer shell, so
+// configure failed on CI. A CMake from PATH picks the installed Visual Studio generator on its own; prefer it there.
+val isWindowsHost = System.getProperty("os.name").lowercase().contains("win")
 val cmakeExecutable: String =
     providers.gradleProperty("codec2.cmake").orNull
-        ?: listOfNotNull(System.getenv("ANDROID_HOME"), System.getenv("ANDROID_SDK_ROOT"))
-            .firstNotNullOfOrNull { cmakeIn(File(it, "cmake/4.1.2/bin")) }
-            ?.absolutePath
-        ?: (System.getenv("PATH") ?: "")
-            .split(File.pathSeparator)
-            .filter { it.isNotBlank() }
-            .firstNotNullOfOrNull { cmakeIn(File(it)) }
-            ?.absolutePath
+        ?: (if (isWindowsHost) pathCmake ?: sdkCmake else sdkCmake ?: pathCmake)?.absolutePath
         ?: "cmake"
 val cmakeFound = File(cmakeExecutable).canExecute()
 
