@@ -18,6 +18,19 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **Hooks (`.claude/hooks/`):** `git commit` runs `spotlessApply` on staged Kotlin and re-stages it; `git push` runs `detekt` and blocks on a violation; force-push and `reset --hard` ask first. Editing the base `strings.xml` runs `sort-strings.py`, and a `java.*`/`android.*` import in `commonMain`/`commonTest` or a store-metadata violation blocks the edit. When a subagent finishes with a dirty tree or a commit under 15 minutes old, its HEAD and dirty files are reported back.
 - **Claude-only skills and subagents:** `.claude/skills/` also holds `baseline`, `pr`, `proto-bump`, `crashlytics-triage` and `run-meshtastic-android`; `.claude/agents/` holds `gradle-runner`, `crash-investigator` and `datadog-rum-investigator`.
 
+## Fork Rule: Merge Finished Features Into `main` (MANDATORY)
+
+This fork (`nhanifah/Meshtastic-Android`) integrates on **`main`**. A feature is **not done** until it is merged into
+`main` and `main` is pushed. Releases (`fork-v<versionCode>`) are cut **from `main` only**: versionCode is the commit
+count plus an offset, so a release off a side branch can repeat or undercut a published number and strands features.
+
+- Branch every feature from `origin/main`; when it is done, merge it into `main`, push `main`, then release.
+- Commit **before** building a release APK, or it carries the previous release's versionCode.
+- Unfinished work stays on its branch and is reported as unfinished, never quietly left behind.
+- Enforced by `.claude/hooks/fork-main-guard.sh`: `gh release create` is **blocked** unless the target commit is on
+  `origin/main`; each session opens with the list of branches not on `main`; each turn ends with a warning while the
+  current branch has commits not on `main`.
+
 ## Quick Reference
 
 JDK 25 is required. **Bootstrap before any Gradle task** (don't wait to be told) — full details in `.skills/project-overview/SKILL.md`:
