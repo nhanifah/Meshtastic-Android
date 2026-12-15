@@ -20,9 +20,11 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.PagingSource
+import androidx.paging.PagingState
 import androidx.paging.map
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
@@ -42,6 +44,7 @@ import org.meshtastic.core.model.MessageStatus
 import org.meshtastic.core.model.Node
 import org.meshtastic.core.model.NodeAddress
 import org.meshtastic.core.model.Reaction
+import org.meshtastic.core.repository.ContactMessageCounts
 import org.meshtastic.core.repository.PersistedPacket
 import org.meshtastic.core.repository.PersistedPacketId
 import org.meshtastic.core.repository.PersistedReaction
@@ -80,6 +83,56 @@ class PacketRepositoryImpl(private val dbManager: DatabaseProvider, private val 
 
     override suspend fun getMessageCount(contact: String): Int = dbManager.withReadDb {
         it.packetDao().getMessageCount(contact)
+    }
+
+    override fun getContactMessageCounts(): Flow<Map<String, ContactMessageCounts>> = dbManager
+        .observeCurrentDb("PacketRepository.getContactMessageCounts") { db ->
+            db.packetDao().getContactMessageCounts()
+        }
+        .map { rows -> rows.associate { it.contactKey to ContactMessageCounts(it.messageCount, it.unreadCount) } }
+
+    override fun getDirectContactKey(nodeId: String): Flow<String?> {
+        // Every spelling a direct conversation with nodeId can have: legacy bare id, or a one-digit channel prefix.
+        val candidates = listOf(nodeId) + (0..MAX_CHANNEL_PREFIX_DIGIT).map { "$it$nodeId" }
+        return dbManager
+            .observeCurrentDb("PacketRepository.getDirectContactKey") { db ->
+                db.packetDao().getLatestContactKeyAmong(candidates)
+            }
+            .distinctUntilChanged()
+    }
+
+    /** Pages newest-first through every conversation once, instead of one query per contact (DB-02). */
+    override suspend fun getRecentMessages(
+        limit: Int,
+        perContactLimit: Int,
+        getNode: suspend (String?) -> Node,
+    ): List<Message> {
+        if (limit <= 0 || perContactLimit <= 0) return emptyList()
+        val picked = dbManager.withReadDb { db ->
+            val dao = db.packetDao()
+            val picked = mutableListOf<PacketEntity>()
+            val takenPerContact = mutableMapOf<String, Int>()
+            var beforeTime = Long.MAX_VALUE
+            var beforeUuid = Long.MAX_VALUE
+            do {
+                val page = dao.getRecentMessagesPage(beforeTime, beforeUuid, RECENT_MESSAGES_PAGE_SIZE)
+                for (entity in page) {
+                    if (picked.size == limit) break
+                    val taken = takenPerContact[entity.packet.contact_key] ?: 0
+                    if (taken < perContactLimit) {
+                        picked += entity
+                        takenPerContact[entity.packet.contact_key] = taken + 1
+                    }
+                }
+                page.lastOrNull()?.let {
+                    beforeTime = it.packet.received_time
+                    beforeUuid = it.packet.uuid
+                }
+            } while (picked.size < limit && page.size == RECENT_MESSAGES_PAGE_SIZE)
+            picked
+        }
+        val cachedGetNode = memoize(getNode)
+        return picked.map { it.toMessage(cachedGetNode) }
     }
 
     override suspend fun getUnreadCount(contact: String): Int = dbManager.withReadDb {
@@ -126,19 +179,17 @@ class PacketRepositoryImpl(private val dbManager: DatabaseProvider, private val 
         }
     }
 
-    override suspend fun getQueuedPackets(): List<PersistedPacket> = dbManager.withReadDb { db ->
-        db.packetDao()
-            .getAllPersistedPackets()
-            .filter { it.data.status == MessageStatus.QUEUED }
-            .map { PersistedPacket(id = PersistedPacketId(it.myNodeNum, it.uuid), packet = it.data) }
-    }
+    override suspend fun getQueuedPackets(): List<PersistedPacket> = getPersistedPacketsWithStatus(MessageStatus.QUEUED)
 
-    override suspend fun getEnroutePackets(): List<PersistedPacket> = dbManager.withReadDb { db ->
-        db.packetDao()
-            .getAllPersistedPackets()
-            .filter { it.data.status == MessageStatus.ENROUTE }
-            .map { PersistedPacket(id = PersistedPacketId(it.myNodeNum, it.uuid), packet = it.data) }
-    }
+    override suspend fun getEnroutePackets(): List<PersistedPacket> =
+        getPersistedPacketsWithStatus(MessageStatus.ENROUTE)
+
+    private suspend fun getPersistedPacketsWithStatus(status: MessageStatus): List<PersistedPacket> =
+        dbManager.withReadDb { db ->
+            db.packetDao().getPacketsWithStatus(status).map {
+                PersistedPacket(id = PersistedPacketId(it.myNodeNum, it.uuid), packet = it.data)
+            }
+        }
 
     override suspend fun getEnrouteReactions(): List<PersistedReaction> = dbManager.withReadDb { db ->
         db.packetDao().getReactionsByStatus(MessageStatus.ENROUTE).map { entity ->
@@ -219,18 +270,37 @@ class PacketRepositoryImpl(private val dbManager: DatabaseProvider, private val 
             // The latch carries raw rows only; decoration below stays outside its first-emission watchdog.
             packetsFlow.map { packets -> dao to packets }
         }
-        .mapLatest { (dao, packets) ->
-            val cachedGetNode = memoize(getNode)
-            val replyIds = packets.mapNotNull { it.packet.data.replyId?.takeIf { id -> id != 0 } }.distinct()
-            // Reply parents come from the same database as the emission they decorate, even mid-switch.
-            val replyMap = batchGetReplyParents(dao, replyIds, contact)
-            packets.map { packet ->
-                val message = packet.toMessage(cachedGetNode)
-                val replyId = message.replyId?.takeIf { it != 0 }
-                val originalMessage = replyId?.let { replyMap[it] }?.toMessage(cachedGetNode)
-                if (originalMessage != null) message.copy(originalMessage = originalMessage) else message
-            }
+        .mapLatest { (dao, packets) -> toMessagesWithReplies(dao, packets, contact, getNode) }
+
+    override fun getNotificationMessages(
+        contact: String,
+        unreadLimit: Int,
+        contextLimit: Int,
+        getNode: suspend (String?) -> Node,
+    ): Flow<List<Message>> = dbManager
+        .observeCurrentDb("PacketRepository.getNotificationMessages") { db ->
+            val dao = db.packetDao()
+            dao.getNotificationMessages(contact, unreadLimit, contextLimit).map { packets -> dao to packets }
         }
+        .mapLatest { (dao, packets) -> toMessagesWithReplies(dao, packets, contact, getNode) }
+
+    private suspend fun toMessagesWithReplies(
+        dao: PacketDao,
+        packets: List<PacketEntity>,
+        contact: String,
+        getNode: suspend (String?) -> Node,
+    ): List<Message> {
+        val cachedGetNode = memoize(getNode)
+        val replyIds = packets.mapNotNull { it.packet.data.replyId?.takeIf { id -> id != 0 } }.distinct()
+        // Reply parents come from the same database as the emission they decorate, even mid-switch.
+        val replyMap = batchGetReplyParents(dao, replyIds, contact)
+        return packets.map { packet ->
+            val message = packet.toMessage(cachedGetNode)
+            val replyId = message.replyId?.takeIf { it != 0 }
+            val originalMessage = replyId?.let { replyMap[it] }?.toMessage(cachedGetNode)
+            if (originalMessage != null) message.copy(originalMessage = originalMessage) else message
+        }
+    }
 
     override fun getMessagesFromPaged(contact: String, getNode: suspend (String?) -> Node): Flow<PagingData<Message>> =
         pagedMessages(contact, getNode) { dao -> dao.getMessagesFromPaged(contact) }
@@ -253,19 +323,19 @@ class PacketRepositoryImpl(private val dbManager: DatabaseProvider, private val 
             enablePlaceholders = false,
             initialLoadSize = MESSAGES_PAGE_SIZE,
         ),
-        pagingSourceFactory = { pagingSource(dbManager.currentDb.value.packetDao()) },
+        pagingSourceFactory = {
+            val dao = dbManager.currentDb.value.packetDao()
+            ReplyParentPagingSource(pagingSource(dao)) { page ->
+                batchGetReplyParents(dao, page.replyIds(), contactKey)
+            }
+        },
     )
         .flow
         .map { pagingData ->
             val cachedGetNode = memoize(getNode)
-            val replyCache = mutableMapOf<Int, PacketEntity?>()
-            pagingData.map { packet ->
+            pagingData.map { (packet, parent) ->
                 val message = packet.toMessage(cachedGetNode)
-                val replyId = message.replyId?.takeIf { it != 0 }
-                val originalMessage =
-                    replyId
-                        ?.let { id -> replyCache.getOrPut(id) { getReplyParent(id, contactKey) } }
-                        ?.toMessage(cachedGetNode)
+                val originalMessage = parent?.toMessage(cachedGetNode)
                 if (originalMessage != null) message.copy(originalMessage = originalMessage) else message
             }
         }
@@ -352,9 +422,6 @@ class PacketRepositoryImpl(private val dbManager: DatabaseProvider, private val 
 
     override suspend fun getPacketByPersistedId(id: PersistedPacketId): DataPacket? =
         dbManager.withReadDb { it.packetDao().getPacketByPersistedId(id.myNodeNum, id.uuid) }?.data
-
-    private suspend fun getReplyParent(packetId: Int, contactKey: String) =
-        dbManager.withReadDb { it.packetDao().getPacketsByPacketIdAndContact(packetId, contactKey) }.singleOrNull()
 
     private suspend fun batchGetReplyParents(
         dao: PacketDao,
@@ -632,6 +699,76 @@ class PacketRepositoryImpl(private val dbManager: DatabaseProvider, private val 
 
     companion object {
         private const val CONTACTS_PAGE_SIZE = 30
+        private const val RECENT_MESSAGES_PAGE_SIZE = 100
+
+        /** Channel prefixes are a single digit: slots 0-7 and the PKI channel 8. */
+        private const val MAX_CHANNEL_PREFIX_DIGIT = 9
         private const val MESSAGES_PAGE_SIZE = 50
     }
+}
+
+private fun List<PacketEntity>.replyIds(): List<Int> = mapNotNull {
+    it.packet.data.replyId?.takeIf { id -> id != 0 }
+}
+    .distinct()
+
+/**
+ * Room's message [PagingSource] with each page's reply parents fetched in one batch while the page loads, from the same
+ * database. Resolving parents per item in `PagingData.map` issued one lookup per reply on the single-connection pool.
+ * Invalidation is shared both ways, so a write to `packet` refreshes the page and its parents together.
+ */
+private class ReplyParentPagingSource(
+    private val delegate: PagingSource<Int, PacketEntity>,
+    private val loadParents: suspend (List<PacketEntity>) -> Map<Int, PacketEntity>,
+) : PagingSource<Int, Pair<PacketEntity, PacketEntity?>>() {
+    init {
+        delegate.registerInvalidatedCallback(::invalidate)
+        registerInvalidatedCallback(delegate::invalidate)
+    }
+
+    override val jumpingSupported: Boolean
+        get() = delegate.jumpingSupported
+
+    override val keyReuseSupported: Boolean
+        get() = delegate.keyReuseSupported
+
+    override fun getRefreshKey(state: PagingState<Int, Pair<PacketEntity, PacketEntity?>>): Int? =
+        delegate.getRefreshKey(
+            PagingState(
+                pages =
+                state.pages.map { page ->
+                    LoadResult.Page(
+                        data = page.data.map { it.first },
+                        prevKey = page.prevKey,
+                        nextKey = page.nextKey,
+                        itemsBefore = page.itemsBefore,
+                        itemsAfter = page.itemsAfter,
+                    )
+                },
+                anchorPosition = state.anchorPosition,
+                config = state.config,
+                leadingPlaceholderCount = 0,
+            ),
+        )
+
+    override suspend fun load(params: LoadParams<Int>): LoadResult<Int, Pair<PacketEntity, PacketEntity?>> =
+        when (val result = delegate.load(params)) {
+            is LoadResult.Page -> {
+                val parents = loadParents(result.data)
+                LoadResult.Page(
+                    data =
+                    result.data.map { packet ->
+                        packet to packet.packet.data.replyId?.takeIf { it != 0 }?.let { parents[it] }
+                    },
+                    prevKey = result.prevKey,
+                    nextKey = result.nextKey,
+                    itemsBefore = result.itemsBefore,
+                    itemsAfter = result.itemsAfter,
+                )
+            }
+
+            is LoadResult.Error -> LoadResult.Error(result.throwable)
+
+            is LoadResult.Invalid -> LoadResult.Invalid()
+        }
 }

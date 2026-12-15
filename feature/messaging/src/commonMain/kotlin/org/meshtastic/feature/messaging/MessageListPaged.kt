@@ -63,7 +63,6 @@ import org.meshtastic.core.model.Message
 import org.meshtastic.core.model.Node
 import org.meshtastic.core.model.NodeAddress
 import org.meshtastic.core.model.Reaction
-import org.meshtastic.core.model.effectiveLongName
 import org.meshtastic.core.model.hasDisplayName
 import org.meshtastic.core.ui.component.ListScrollbar
 import org.meshtastic.feature.messaging.component.DateSeparator
@@ -101,10 +100,17 @@ internal data class MessageListHandlers(
     val onTraceroute: (Int) -> Unit = {},
     /** A reply's original is not in this conversation's history (deleted, or older than the search reaches). */
     val onOriginalNotFound: () -> Unit = {},
+    /**
+     * Every node with its live last-heard and hop count, read when a delivery dialog names a relay.
+     * [MessageListPagedState.nodeMap] keeps stale telemetry on purpose, and relay resolution picks among candidates by
+     * exactly those fields.
+     */
+    val liveNodes: () -> List<Node> = { emptyList() },
 )
 
 internal data class MessageListPagedState(
-    val nodes: List<Node>,
+    /** Nodes by number as the rows draw them; see [MessageViewModel.messageNodes] for why it rarely changes. */
+    val nodeMap: Map<Int, Node>,
     val ourNode: Node?,
     val messages: LazyPagingItems<Message>,
     val selectedIds: MutableState<Set<Long>>,
@@ -122,30 +128,6 @@ internal data class MessageListPagedState(
     /** False for an archived conversation: its channel is gone, so nothing can be sent or resent into it. */
     val canSend: Boolean = true,
 )
-
-/** Name lookups the delivery dialogs share: relay id bytes, node ids, and the conversation's addressed node. */
-private class DeliveryLookups(
-    val resolveRelay: (Int) -> ResolvedRelay,
-    val nodeName: (String?) -> String?,
-    /** The addressed node of a direct-message conversation: whose ack is named, and where a traceroute goes. */
-    val recipientNum: Int?,
-    val recipientName: String?,
-)
-
-@Composable
-private fun rememberDeliveryLookups(state: MessageListPagedState, nodeMap: Map<Int, Node>): DeliveryLookups {
-    val ourNodeNum = state.ourNode?.num
-    return remember(state.nodes, nodeMap, ourNodeNum, state.contactKey) {
-        val nameOf: (Int) -> String? = { num -> nodeMap[num]?.effectiveLongName?.takeIf(String::isNotBlank) }
-        val recipientNum = (ContactKey(state.contactKey).address as? NodeAddress.ByNum)?.num
-        DeliveryLookups(
-            resolveRelay = { relayByte -> resolveRelay(relayByte, state.nodes, ourNodeNum) },
-            nodeName = { id -> NodeAddress.idToNum(id)?.let(nameOf) },
-            recipientNum = recipientNum,
-            recipientName = recipientNum?.let(nameOf),
-        )
-    }
-}
 
 @Composable
 private fun DeliveryStatusDialog(
@@ -198,12 +180,11 @@ internal fun MessageListPaged(
     val haptics = LocalHapticFeedback.current
     val inSelectionMode by remember { derivedStateOf { state.selectedIds.value.isNotEmpty() } }
 
-    // Optimization: Pre-calculate map for O(1) lookup in list items to avoid O(N) linear search during scrolling.
-    val nodeMap = remember(state.nodes) { state.nodes.associateBy { it.num } }
+    val nodeMap = state.nodeMap
     val isDirectMessageConversation =
         remember(state.contactKey) { ContactKey(state.contactKey).addressString != NodeAddress.ID_BROADCAST }
 
-    val lookups = rememberDeliveryLookups(state, nodeMap)
+    val lookups = rememberDeliveryLookups(state, nodeMap, handlers.liveNodes)
 
     var showStatusDialog by remember { mutableStateOf<Message?>(null) }
     showStatusDialog?.let { message ->
@@ -218,7 +199,7 @@ internal fun MessageListPaged(
     }
 
     val reactorNames =
-        remember(state.nodes) { state.nodes.filter { it.hasDisplayName }.associate { it.user.id to it.displayName } }
+        remember(nodeMap) { nodeMap.values.filter { it.hasDisplayName }.associate { it.user.id to it.displayName } }
 
     var showReactionDialog by remember { mutableStateOf<List<Reaction>?>(null) }
     showReactionDialog?.let { reactions ->
@@ -256,7 +237,6 @@ internal fun MessageListPaged(
     MessageListPagedContent(
         listState = listState,
         state = state,
-        nodeMap = nodeMap,
         handlers = handlers,
         inSelectionMode = inSelectionMode,
         coroutineScope = coroutineScope,
@@ -269,12 +249,103 @@ internal fun MessageListPaged(
     )
 }
 
+/**
+ * What a row draws that is the same for every row of the conversation. Only scalars, compared by value, so a change to
+ * list state no row draws (the filtered count, the unread marker) leaves every row skippable.
+ */
+private data class MessageRowOptions(
+    val contactKey: String,
+    val showFullMessageTimestamp: Boolean,
+    val canReact: Boolean,
+    val canReply: Boolean,
+    val searchQuery: String,
+    val translationAvailable: Boolean,
+    val isDirectMessage: Boolean,
+)
+
+/**
+ * Everything a row can do, created once per list. Each action reads the list's current state when it runs, so rows hold
+ * one unchanging instance instead of a fresh lambda per recomposition capturing whatever was current then.
+ */
+// One field per MessageItem callback; splitting it would only hand rows several objects instead of one.
+@Suppress("LongParameterList")
+private class MessageRowActions(
+    val toggleSelected: (Long) -> Unit,
+    val onBubbleClick: (Long) -> Unit,
+    val onBubbleLongClick: (Long) -> Unit,
+    val setOpenReactionBar: (Long?) -> Unit,
+    val onDelete: (Long) -> Unit,
+    val onClickChip: (Node) -> Unit,
+    val onStatus: (Message) -> Unit,
+    val onReply: (Message) -> Unit,
+    val sendReaction: (Message, String) -> Unit,
+    val onShowReactions: (Message) -> Unit,
+    val navigateToOriginal: (Message) -> Unit,
+    val onTranslate: (Message) -> Unit,
+    val onToggleTranslation: (Message) -> Unit,
+)
+
+@Suppress("LongParameterList", "LongMethod")
+@Composable
+private fun rememberMessageRowActions(
+    state: MessageListPagedState,
+    handlers: MessageListHandlers,
+    inSelectionMode: Boolean,
+    openReactionBarFor: Long?,
+    onOpenReactionBarChange: (Long?) -> Unit,
+    haptics: HapticFeedback,
+    onShowStatusDialog: (Message) -> Unit,
+    onShowReactions: (List<Reaction>) -> Unit,
+    jumper: MessageJumper,
+): MessageRowActions {
+    val currentState by rememberUpdatedState(state)
+    val currentHandlers by rememberUpdatedState(handlers)
+    val currentInSelectionMode by rememberUpdatedState(inSelectionMode)
+    val currentOpenReactionBarFor by rememberUpdatedState(openReactionBarFor)
+    val currentOnOpenReactionBarChange by rememberUpdatedState(onOpenReactionBarChange)
+    val currentOnShowStatusDialog by rememberUpdatedState(onShowStatusDialog)
+    val currentOnShowReactions by rememberUpdatedState(onShowReactions)
+    return remember(haptics, jumper) {
+        MessageRowActions(
+            toggleSelected = { uuid -> currentState.selectedIds.toggle(uuid) },
+            // A tap that closes another row's bar is spent doing just that, the same way the owning row swallows it.
+            onBubbleClick = { uuid ->
+                when {
+                    currentOpenReactionBarFor != null -> currentOnOpenReactionBarChange(null)
+                    currentInSelectionMode -> currentState.selectedIds.toggle(uuid)
+                }
+            },
+            onBubbleLongClick = { uuid ->
+                if (currentInSelectionMode) currentState.selectedIds.toggle(uuid)
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            },
+            setOpenReactionBar = { uuid -> currentOnOpenReactionBarChange(uuid) },
+            onDelete = { uuid -> currentHandlers.onDeleteMessages(listOf(uuid)) },
+            onClickChip = { node -> currentHandlers.onClickChip(node) },
+            onStatus = { message -> currentOnShowStatusDialog(message) },
+            onReply = { message -> currentHandlers.onReply(message) },
+            sendReaction = { message, emoji ->
+                val myId = currentState.ourNode?.user?.id
+                val hasReacted =
+                    message.emojis.any { reaction ->
+                        (reaction.user.id == myId || reaction.user.id == NodeAddress.ID_LOCAL) &&
+                            reaction.emoji == emoji
+                    }
+                if (!hasReacted) currentHandlers.onSendReaction(emoji, message.packetId)
+            },
+            onShowReactions = { message -> currentOnShowReactions(message.emojis) },
+            navigateToOriginal = { message -> message.replyId?.takeIf { it != 0 }?.let(jumper::jumpTo) },
+            onTranslate = { message -> currentHandlers.onTranslate(message) },
+            onToggleTranslation = { message -> currentHandlers.onToggleTranslation(message) },
+        )
+    }
+}
+
 @Suppress("LongMethod", "CyclomaticComplexMethod")
 @Composable
 private fun MessageListPagedContent(
     listState: LazyListState,
     state: MessageListPagedState,
-    nodeMap: Map<Int, Node>,
     handlers: MessageListHandlers,
     inSelectionMode: Boolean,
     coroutineScope: CoroutineScope,
@@ -313,6 +384,31 @@ private fun MessageListPagedContent(
         onBackCompleted = { openReactionBarFor = null },
     )
 
+    val actions =
+        rememberMessageRowActions(
+            state = state,
+            handlers = handlers,
+            inSelectionMode = inSelectionMode,
+            openReactionBarFor = openReactionBarFor,
+            onOpenReactionBarChange = { openReactionBarFor = it },
+            haptics = haptics,
+            onShowStatusDialog = onShowStatusDialog,
+            onShowReactions = onShowReactions,
+            jumper = jumper,
+        )
+    val rowOptions =
+        MessageRowOptions(
+            contactKey = state.contactKey,
+            showFullMessageTimestamp = state.showFullMessageTimestamps,
+            canReact = state.canReact,
+            canReply = state.canSend,
+            searchQuery = state.searchQuery,
+            translationAvailable = state.translationAvailable,
+            isDirectMessage = isDirectMessageConversation,
+        )
+    val selectedIds = state.selectedIds
+    val ourNode = state.ourNode
+
     Box(
         modifier =
         modifier.fillMaxSize().pointerInput(Unit) {
@@ -342,7 +438,10 @@ private fun MessageListPagedContent(
                 val hasSameNext =
                     message != null && visuallyNextMessage != null && isSameGroup(message, visuallyNextMessage)
 
-                if (message != null) {
+                if (message != null && ourNode != null) {
+                    // Keyed on the row alone, so one row's selection changing recomposes that row and no other.
+                    val selected by
+                        remember(message.uuid) { derivedStateOf { selectedIds.value.contains(message.uuid) } }
                     val isFirstUnread = state.hasUnreadMessages && unreadDividerIndex == index
                     val itemModifier = if (enableAnimations) Modifier.animateItem() else Modifier
                     // The separator belongs above the first message of each local day. At the top of the loaded
@@ -363,42 +462,36 @@ private fun MessageListPagedContent(
                             if (isFirstUnread) UnreadMessagesDivider()
                             RenderPagedChatMessageRow(
                                 message = message,
-                                state = state,
-                                nodeMap = nodeMap,
-                                handlers = handlers,
+                                ourNode = ourNode,
+                                nodeMap = state.nodeMap,
+                                isSelected = selected,
                                 inSelectionMode = inSelectionMode,
-                                haptics = haptics,
-                                isDirectMessageConversation = isDirectMessageConversation,
+                                quickReactionsOpen = openReactionBarFor == message.uuid,
                                 jumper = jumper,
-                                onShowStatusDialog = onShowStatusDialog,
-                                onShowReactions = onShowReactions,
                                 showUserName = !hasSamePrev,
                                 hasSamePrev = hasSamePrev,
                                 hasSameNext = hasSameNext,
+                                options = rowOptions,
                                 quickEmojis = quickEmojis,
-                                openReactionBarFor = openReactionBarFor,
-                                onOpenReactionBarChange = { openReactionBarFor = it },
+                                actions = actions,
                             )
                         }
                     } else {
                         RenderPagedChatMessageRow(
                             message = message,
-                            state = state,
-                            nodeMap = nodeMap,
-                            handlers = handlers,
+                            ourNode = ourNode,
+                            nodeMap = state.nodeMap,
+                            isSelected = selected,
                             inSelectionMode = inSelectionMode,
-                            haptics = haptics,
-                            isDirectMessageConversation = isDirectMessageConversation,
+                            quickReactionsOpen = openReactionBarFor == message.uuid,
                             jumper = jumper,
-                            onShowStatusDialog = onShowStatusDialog,
-                            onShowReactions = onShowReactions,
-                            modifier = itemModifier,
                             showUserName = !hasSamePrev,
                             hasSamePrev = hasSamePrev,
                             hasSameNext = hasSameNext,
+                            options = rowOptions,
                             quickEmojis = quickEmojis,
-                            openReactionBarFor = openReactionBarFor,
-                            onOpenReactionBarChange = { openReactionBarFor = it },
+                            actions = actions,
+                            modifier = itemModifier,
                         )
                     }
                 }
@@ -424,32 +517,24 @@ private fun MessageListPagedContent(
     }
 }
 
-@Suppress("LongParameterList", "LongMethod")
+@Suppress("LongParameterList")
 @Composable
 private fun RenderPagedChatMessageRow(
     message: Message,
-    state: MessageListPagedState,
+    ourNode: Node,
     nodeMap: Map<Int, Node>,
-    handlers: MessageListHandlers,
+    isSelected: Boolean,
     inSelectionMode: Boolean,
-    haptics: HapticFeedback,
-    isDirectMessageConversation: Boolean,
+    quickReactionsOpen: Boolean,
     jumper: MessageJumper,
-    onShowStatusDialog: (Message) -> Unit,
-    onShowReactions: (List<Reaction>) -> Unit,
-    modifier: Modifier = Modifier,
     showUserName: Boolean,
     hasSamePrev: Boolean,
     hasSameNext: Boolean,
-    openReactionBarFor: Long?,
-    onOpenReactionBarChange: (Long?) -> Unit,
+    options: MessageRowOptions,
     quickEmojis: List<String>,
+    actions: MessageRowActions,
+    modifier: Modifier = Modifier,
 ) {
-    val ourNode = state.ourNode ?: return
-    val selected by
-        remember(message.uuid, state.selectedIds.value) {
-            derivedStateOf { state.selectedIds.value.contains(message.uuid) }
-        }
     val node = nodeMap[message.node.num] ?: message.node
 
     // Resolve an @mention token ("!<hex>" = numeric node id) back to its node for live name + tap-to-open.
@@ -457,62 +542,40 @@ private fun RenderPagedChatMessageRow(
         remember(nodeMap) { { id -> id.removePrefix("!").toLongOrNull(HEX_RADIX)?.toInt()?.let { nodeMap[it] } } }
 
     MessageItem(
-        contactKey = state.contactKey,
+        contactKey = options.contactKey,
         modifier = modifier,
         node = node,
         ourNode = ourNode,
         message = message,
-        selected = selected,
+        selected = isSelected,
         inSelectionMode = inSelectionMode,
-        quickReactionsOpen = openReactionBarFor == message.uuid,
-        onQuickReactionsOpenChange = { open -> onOpenReactionBarChange(if (open) message.uuid else null) },
-        // A tap that closes another row's bar is spent doing just that, the same way the owning row swallows it.
-        onClick = {
-            when {
-                openReactionBarFor != null -> onOpenReactionBarChange(null)
-                inSelectionMode -> state.selectedIds.toggle(message.uuid)
-            }
-        },
-        onLongClick = {
-            if (inSelectionMode) {
-                state.selectedIds.toggle(message.uuid)
-            }
-            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-        },
-        onSelect = { state.selectedIds.toggle(message.uuid) },
-        onDelete = { handlers.onDeleteMessages(listOf(message.uuid)) },
-        onClickChip = handlers.onClickChip,
+        quickReactionsOpen = quickReactionsOpen,
+        onQuickReactionsOpenChange = { open -> actions.setOpenReactionBar(if (open) message.uuid else null) },
+        onClick = { actions.onBubbleClick(message.uuid) },
+        onLongClick = { actions.onBubbleLongClick(message.uuid) },
+        onSelect = { actions.toggleSelected(message.uuid) },
+        onDelete = { actions.onDelete(message.uuid) },
+        onClickChip = actions.onClickChip,
         resolveMention = resolveMention,
-        onStatusClick = { onShowStatusDialog(message) },
-        onReply = { handlers.onReply(message) },
+        onStatusClick = { actions.onStatus(message) },
+        onReply = { actions.onReply(message) },
         emojis = message.emojis,
         showUserName = showUserName,
-        showFullMessageTimestamp = state.showFullMessageTimestamps,
-        sendReaction = { emoji ->
-            val hasReacted =
-                message.emojis.any { reaction ->
-                    (
-                        reaction.user.id == ourNode.user.id ||
-                            reaction.user.id == org.meshtastic.core.model.NodeAddress.ID_LOCAL
-                        ) && reaction.emoji == emoji
-                }
-            if (!hasReacted) {
-                handlers.onSendReaction(emoji, message.packetId)
-            }
-        },
-        onShowReactions = { onShowReactions(message.emojis) },
-        onNavigateToOriginalMessage = { message.replyId?.takeIf { it != 0 }?.let(jumper::jumpTo) },
+        showFullMessageTimestamp = options.showFullMessageTimestamp,
+        sendReaction = { emoji -> actions.sendReaction(message, emoji) },
+        onShowReactions = { actions.onShowReactions(message) },
+        onNavigateToOriginalMessage = { actions.navigateToOriginal(message) },
         highlightAlpha = { if (jumper.highlightedUuid == message.uuid) jumper.highlight.value else 0f },
         hasSamePrev = hasSamePrev,
         hasSameNext = hasSameNext,
         quickEmojis = quickEmojis,
-        canReact = state.canReact,
-        canReply = state.canSend,
-        searchQuery = state.searchQuery,
-        translationAvailable = state.translationAvailable,
-        isDirectMessage = isDirectMessageConversation,
-        onTranslate = { handlers.onTranslate(message) },
-        onToggleTranslation = { handlers.onToggleTranslation(message) },
+        canReact = options.canReact,
+        canReply = options.canReply,
+        searchQuery = options.searchQuery,
+        translationAvailable = options.translationAvailable,
+        isDirectMessage = options.isDirectMessage,
+        onTranslate = { actions.onTranslate(message) },
+        onToggleTranslation = { actions.onToggleTranslation(message) },
     )
 }
 

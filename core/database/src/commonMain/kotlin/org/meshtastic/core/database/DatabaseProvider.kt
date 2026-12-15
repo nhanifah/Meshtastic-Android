@@ -52,4 +52,12 @@ interface DatabaseProvider {
 
     /** Execute [block] against the current database, returning `null` if no database is available. */
     suspend fun <T> withDb(block: suspend (MeshtasticDatabase) -> T): T?
+
+    /**
+     * Runs [block] once on every device database other than the current one, for maintenance that must reach devices
+     * that are not connected (log retention). A database without an open pool is opened for the call and closed after
+     * it. Implementations serialize this with database switches and skip a database whose [block] fails. A provider
+     * with a single database has nothing to visit, which is the default.
+     */
+    suspend fun forEachInactiveDeviceDb(block: suspend (MeshtasticDatabase) -> Unit) = Unit
 }

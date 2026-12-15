@@ -53,7 +53,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -414,8 +413,10 @@ fun MessageItem(
         // An archived conversation cannot send, so the swipe neither renders nor arms. Left in place it would buzz
         // at the threshold and then drop the reply silently.
         if (canReply) {
+            // A lambda, read in the draw phase: reading the offset here would recompose the whole bubble every
+            // frame.
             ReplySwipeAffordance(
-                progress = (swipeOffset.value * swipeSign / swipeThresholdPx).coerceIn(0f, 1f),
+                progress = { (swipeOffset.value * swipeSign / swipeThresholdPx).coerceIn(0f, 1f) },
                 modifier = Modifier.align(if (message.fromLocal) Alignment.CenterEnd else Alignment.CenterStart),
             )
         }
@@ -674,14 +675,16 @@ private const val REPLY_SWIPE_OVERDRAG = 1.5f
 
 private val QUICK_REACTION_BAR_CORNER = 20.dp
 
-/** Reply arrow revealed behind a bubble as it is dragged; [progress] runs 0..1 up to the commit threshold. */
+/**
+ * Reply arrow revealed behind a bubble as it is dragged; [progress] runs 0..1 up to the commit threshold. It is read
+ * only while drawing, so the drag redraws the arrow without recomposing anything; at 0 the arrow draws nothing.
+ */
 @Composable
-private fun ReplySwipeAffordance(progress: Float, modifier: Modifier = Modifier) {
-    if (progress <= 0f) return
+private fun ReplySwipeAffordance(progress: () -> Float, modifier: Modifier = Modifier) {
     Icon(
         imageVector = MeshtasticIcons.Reply,
         contentDescription = null,
-        modifier = modifier.padding(horizontal = 14.dp).size(20.dp).alpha(progress),
+        modifier = modifier.padding(horizontal = 14.dp).size(20.dp).graphicsLayer { alpha = progress() },
         tint = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }

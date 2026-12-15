@@ -17,10 +17,14 @@
 package org.meshtastic.feature.map
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.shareIn
 import org.jetbrains.compose.resources.StringResource
 import org.meshtastic.core.common.util.LocaleUnitsProvider
 import org.meshtastic.core.common.util.MeasurementSystem
@@ -108,9 +112,15 @@ open class BaseMapViewModel(
             .map { it is org.meshtastic.core.model.ConnectionState.Connected }
             .stateInWhileSubscribed(initialValue = false)
 
+    /**
+     * Every row, read once and shared by [nodes] and [nodesWithPosition]: each `getNodes()` call is its own Room query
+     * that maps every row again on every node update.
+     */
+    private val allNodes: Flow<List<Node>> =
+        nodeRepository.getNodes().shareIn(viewModelScope, SharingStarted.WhileSubscribed(SHARE_STOP_MS), replay = 1)
+
     val nodes: StateFlow<List<Node>> =
-        nodeRepository
-            .getNodes()
+        allNodes
             .map { nodes -> nodes.filterNot { node -> node.isIgnored } }
             .stateInWhileSubscribed(initialValue = emptyList())
 
@@ -184,7 +194,7 @@ open class BaseMapViewModel(
      * one declared below it.
      */
     val nodesWithPosition: StateFlow<List<Node>> =
-        combine(nodeRepository.getNodes(), storedFilters) { all, filters ->
+        combine(allNodes, storedFilters) { all, filters ->
             all.filter { node -> node.validPosition != null && (filters.showIgnored || !node.isIgnored) }
         }
             .stateInWhileSubscribed(initialValue = emptyList())
@@ -371,6 +381,9 @@ fun tracerouteNodeSelection(
         nodeLookup = nodesForLookup.associateBy { it.num },
     )
 }
+
+/** How long the shared node rows outlive their last subscriber: a configuration change resubscribes within it. */
+private const val SHARE_STOP_MS = 5_000L
 
 @Suppress("MagicNumber")
 enum class LastHeardFilter(val label: StringResource, val seconds: Long) {

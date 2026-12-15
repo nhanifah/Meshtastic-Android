@@ -675,7 +675,11 @@ class MeshNotificationManagerImpl(
         val ourNode = nodeRepository.value.ourNodeInfo.value
         val history =
             packetRepository.value
-                .getMessagesFrom(contactKey, includeFiltered = false) { nodeId ->
+                .getNotificationMessages(
+                    contactKey,
+                    unreadLimit = MAX_HISTORY_MESSAGES,
+                    contextLimit = MIN_CONTEXT_MESSAGES,
+                ) { nodeId ->
                     if (nodeId == NodeAddress.ID_LOCAL) {
                         ourNode ?: nodeRepository.value.getNode(nodeId)
                     } else {

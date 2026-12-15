@@ -17,6 +17,7 @@
 package org.meshtastic.feature.messaging
 
 import androidx.lifecycle.SavedStateHandle
+import androidx.paging.PagingData
 import app.cash.turbine.test
 import dev.mokkery.MockMode
 import dev.mokkery.answering.calls
@@ -31,6 +32,8 @@ import dev.mokkery.verifySuspend
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -65,6 +68,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -422,21 +426,107 @@ class MessageViewModelTest {
     }
 
     @Test
+    fun testDraftAndReadMarkerWritesDoNotRebuildThePager() = runTest(testDispatcher) {
+        val contact = "0!12345678"
+        var pagerBuilds = 0
+        every { packetRepository.getMessagesFromPaged(any<String>(), any<Boolean>(), any()) } calls
+            {
+                pagerBuilds++
+                flowOf(PagingData.empty())
+            }
+        backgroundScope.launch { viewModel.pagedMessages.collect {} }
+        advanceUntilIdle()
+        assertEquals(1, pagerBuilds)
+
+        // The settings table also stores the draft and the read marker; neither changes what the pager loads.
+        repeat(10) { i ->
+            contactSettingsFlow.value =
+                mapOf(
+                    contact to
+                        ContactSettings(contactKey = contact, draft = "draft $i", lastReadMessageUuid = i.toLong()),
+                )
+            advanceUntilIdle()
+        }
+        assertEquals(1, pagerBuilds)
+
+        // Toggling per-contact filtering does change the query, so it must still rebuild once.
+        contactSettingsFlow.value =
+            mapOf(contact to ContactSettings(contactKey = contact, filteringDisabled = true))
+        advanceUntilIdle()
+        assertEquals(2, pagerBuilds)
+    }
+
+    @Test
+    fun testPagedMessagesFollowTheSelectedContactWithoutBeingWrittenOnRead() = runTest(testDispatcher) {
+        val requested = mutableListOf<String>()
+        every { packetRepository.getMessagesFromPaged(any<String>(), any<Boolean>(), any()) } calls
+            {
+                requested += it.args[0] as String
+                flowOf(PagingData.empty())
+            }
+        // One property, not a getter that takes the key: reading it during composition writes nothing.
+        assertSame(viewModel.pagedMessages, viewModel.pagedMessages)
+        backgroundScope.launch { viewModel.pagedMessages.collect {} }
+        advanceUntilIdle()
+        assertEquals(listOf("0!12345678"), requested)
+
+        viewModel.setContactKey("1!abcdef01")
+        advanceUntilIdle()
+        viewModel.setContactKey("1!abcdef01")
+        advanceUntilIdle()
+        assertEquals(listOf("0!12345678", "1!abcdef01"), requested)
+    }
+
+    @Test
     fun testNodeRepositoryIntegration() = runTest {
         val testNodes = TestDataFactory.createTestNodes(3)
         nodeRepository.setNodes(testNodes)
 
-        viewModel.nodeList.test {
+        viewModel.messageNodes.test {
             // Initial value from stateIn
-            assertEquals(emptyList(), awaitItem())
-            // First actual list from repo
-            val list = awaitItem()
-            assertEquals(3, list.size)
+            assertEquals(emptyMap(), awaitItem())
+            // First actual map from repo
+            assertEquals(testNodes.map { it.num }.toSet(), awaitItem().keys)
             cancelAndIgnoreRemainingEvents()
         }
     }
 
+    @Test
+    fun testTelemetryOnlyNodeUpdatesDoNotReachTheMessageRows() = runTest(testDispatcher) {
+        val testNodes = TestDataFactory.createTestNodes(3)
+        nodeRepository.setNodes(testNodes)
+        val emissions = mutableListOf<Map<Int, org.meshtastic.core.model.Node>>()
+        // A foreground collector: advanceUntilIdle stops once only background work is left, so a backgroundScope
+        // collector can miss the last emission.
+        val collector = launch { viewModel.messageNodes.collect { emissions += it } }
+        advanceUntilIdle()
+        val settled = emissions.size
+        val first = emissions.last()
+
+        // What nearly every packet does to the node table: last heard, SNR, RSSI.
+        repeat(UPDATES) { i ->
+            nodeRepository.setNodes(testNodes.map { it.copy(lastHeard = 1_000 + i, snr = i.toFloat(), rssi = -i) })
+            advanceUntilIdle()
+        }
+        assertEquals(
+            settled,
+            emissions.size,
+            "message rows got ${emissions.size - settled} node maps for telemetry",
+        )
+        testNodes.forEach { assertSame(first[it.num], emissions.last()[it.num]) }
+
+        // A rename is drawn, so it must arrive, and only the renamed node is a new instance.
+        val renamed = testNodes[0].copy(displayName = "Renamed")
+        nodeRepository.setNodes(listOf(renamed) + testNodes.drop(1))
+        advanceUntilIdle()
+        assertEquals(settled + 1, emissions.size)
+        assertEquals("Renamed", emissions.last()[renamed.num]?.displayName)
+        assertSame(first[testNodes[1].num], emissions.last()[testNodes[1].num])
+        collector.cancel()
+    }
+
     private companion object {
         val POLL_INTERVAL = 10.milliseconds
+        const val UPDATES = 10
     }
 }

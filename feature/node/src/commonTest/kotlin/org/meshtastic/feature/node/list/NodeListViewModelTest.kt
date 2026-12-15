@@ -21,23 +21,29 @@ import app.cash.turbine.test
 import dev.mokkery.MockMode
 import dev.mokkery.answering.returns
 import dev.mokkery.every
-import dev.mokkery.matcher.any
 import dev.mokkery.mock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.meshtastic.core.common.util.MeasurementSystem
 import org.meshtastic.core.common.util.TemperatureUnit
+import org.meshtastic.core.di.CoroutineDispatchers
 import org.meshtastic.core.model.ConnectionState
 import org.meshtastic.core.model.Node
 import org.meshtastic.core.model.NodeSortOption
 import org.meshtastic.core.repository.ConnectionStateProvider
 import org.meshtastic.core.repository.NodeFilterPrefs
 import org.meshtastic.core.repository.NodeManager
+import org.meshtastic.core.repository.NodeRepository
 import org.meshtastic.core.repository.RadioConfigRepository
 import org.meshtastic.core.testing.FakeDeviceHardwareRepository
 import org.meshtastic.core.testing.FakeLocaleUnitsProvider
@@ -69,14 +75,15 @@ class NodeListViewModelTest {
     private val localeUnitsProvider = FakeLocaleUnitsProvider()
     private val nodeManagementActions: NodeManagementActions = mock(MockMode.autofill)
     private val nodeRequestActions: NodeRequestActions = mock(MockMode.autofill)
-    private val getFilteredNodesUseCase: GetFilteredNodesUseCase = mock(MockMode.autofill)
+    private val filteredNodes = MutableStateFlow<List<Node>>(emptyList())
 
+    private val testMain = UnconfinedTestDispatcher()
     private val reportsHeard = MutableStateFlow(true)
     private val nodeDbReady = MutableStateFlow(true)
 
     @BeforeTest
     fun setUp() {
-        Dispatchers.setMain(UnconfinedTestDispatcher())
+        Dispatchers.setMain(testMain)
         nodeRepository = FakeNodeRepository()
         radioController = FakeRadioController()
         radioInterfaceService = FakeRadioInterfaceService()
@@ -93,7 +100,6 @@ class NodeListViewModelTest {
         every { nodeManager.reportsHeardOnCurrentLora } returns reportsHeard
         every { nodeManager.isNodeDbReady } returns nodeDbReady
 
-        every { getFilteredNodesUseCase(any(), any()) } returns MutableStateFlow(emptyList())
         every { nodeRequestActions.lastTracerouteTime } returns MutableStateFlow(null)
 
         viewModel = createViewModel()
@@ -104,9 +110,13 @@ class NodeListViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun createViewModel(prefs: NodeFilterPreferences = nodeFilterPreferences) = NodeListViewModel(
+    private fun createViewModel(
+        prefs: NodeFilterPreferences = nodeFilterPreferences,
+        useCase: GetFilteredNodesUseCase = fixedUseCase(filteredNodes),
+        repository: NodeRepository = nodeRepository,
+    ) = NodeListViewModel(
         savedStateHandle = SavedStateHandle(),
-        nodeRepository = nodeRepository,
+        nodeRepository = repository,
         radioConfigRepository = radioConfigRepository,
         connectionStateProvider = connectionStateProvider,
         adminController = radioController,
@@ -114,7 +124,7 @@ class NodeListViewModelTest {
         deviceHardwareRepository = FakeDeviceHardwareRepository(),
         nodeManagementActions = nodeManagementActions,
         nodeRequestActions = nodeRequestActions,
-        getFilteredNodesUseCase = getFilteredNodesUseCase,
+        getFilteredNodesUseCase = useCase,
         nodeFilterPreferences = prefs,
         nodeManager = nodeManager,
         localeUnitsProvider = localeUnitsProvider,
@@ -128,9 +138,8 @@ class NodeListViewModelTest {
     @Test
     fun `nodeList emits updates when repository changes`() = runTest {
         val nodesFlow = MutableStateFlow<List<Node>>(emptyList())
-        every { getFilteredNodesUseCase(any(), any()) } returns nodesFlow
 
-        val vm = createViewModel()
+        val vm = createViewModel(useCase = fixedUseCase(nodesFlow))
         vm.nodeList.test {
             // Initial value from stateIn
             assertEquals(emptyList(), awaitItem())
@@ -250,5 +259,107 @@ class NodeListViewModelTest {
         reportsHeard.value = false
         nodeDbReady.value = true
         assertEquals(setOf(1), uiPrefs.keptUnheardNodes.value)
+    }
+
+    /** Hands back [nodes] whatever the filter: the filtering itself is GetFilteredNodesUseCaseTest's subject. */
+    private fun fixedUseCase(nodes: Flow<List<Node>>) =
+        object : GetFilteredNodesUseCase(nodeRepository, CoroutineDispatchers(testMain, testMain, testMain)) {
+            override fun invoke(filter: NodeFilterState, sort: NodeSortOption): Flow<List<Node>> = nodes
+        }
+
+    /** Records the search text of every filter run, so a test can count runs per keystroke. */
+    private fun recordingUseCase(runs: MutableList<String>) =
+        object : GetFilteredNodesUseCase(nodeRepository, CoroutineDispatchers(testMain, testMain, testMain)) {
+            override fun invoke(filter: NodeFilterState, sort: NodeSortOption): Flow<List<Node>> {
+                runs += filter.filterText
+                return flowOf(emptyList())
+            }
+        }
+
+    /** UI-07: each keystroke used to restart the full-table query and every in-memory filter. */
+    @Test
+    fun `typing a search runs the filter once the user pauses`() = runTest {
+        val runs = mutableListOf<String>()
+        val vm = createViewModel(useCase = recordingUseCase(runs))
+        vm.nodeList.test {
+            awaitItem()
+            for (prefix in listOf("k", "ko", "kol", "kols", "kolsa")) vm.nodeFilterText = prefix
+            advanceTimeBy(SEARCH_PAUSE_MS)
+            advanceUntilIdle()
+            cancelAndIgnoreRemainingEvents()
+        }
+        assertEquals(listOf("", "kolsa"), runs)
+    }
+
+    @Test
+    fun `the search field shows each keystroke without waiting for the filter`() = runTest {
+        val vm = createViewModel(useCase = recordingUseCase(mutableListOf()))
+        vm.nodesUiState.test {
+            awaitItem()
+            vm.nodeFilterText = "k"
+            assertEquals("k", awaitItem().filter.filterText)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `clearing the search applies without a pause`() = runTest {
+        val runs = mutableListOf<String>()
+        val vm = createViewModel(useCase = recordingUseCase(runs))
+        vm.nodeList.test {
+            awaitItem()
+            vm.nodeFilterText = "kol"
+            advanceTimeBy(SEARCH_PAUSE_MS)
+            advanceUntilIdle()
+            vm.nodeFilterText = ""
+            // No time advanced: an emptied field must restore the full list at once.
+            assertEquals(listOf("", "kol", ""), runs)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    /** UI-07: the unfiltered list and the kept-node pruner each opened their own full-table query. */
+    @Test
+    fun `the unfiltered rows are read through one repository subscription`() = runTest {
+        val subscriptions = mutableListOf<Unit>()
+        val counting =
+            object : NodeRepository by nodeRepository {
+                override fun getNodes(
+                    sort: NodeSortOption,
+                    filter: String,
+                    includeUnknown: Boolean,
+                    onlyOnline: Boolean,
+                    onlyDirect: Boolean,
+                ): Flow<List<Node>> =
+                    nodeRepository.getNodes(sort, filter, includeUnknown, onlyOnline, onlyDirect).onStart {
+                        subscriptions += Unit
+                    }
+            }
+        val vm = createViewModel(repository = counting)
+        vm.unfilteredNodeList.test {
+            awaitItem()
+            cancelAndIgnoreRemainingEvents()
+        }
+        assertEquals(1, subscriptions.size)
+    }
+
+    @Test
+    fun `ignoredNodeCount counts ignored rows off the composition`() = runTest {
+        nodeRepository.setNodes(
+            listOf(
+                TestDataFactory.createTestNode(num = 1, userId = "!00000001"),
+                TestDataFactory.createTestNode(num = 2, userId = "!00000002").copy(isIgnored = true),
+                TestDataFactory.createTestNode(num = 3, userId = "!00000003").copy(isIgnored = true),
+            ),
+        )
+        val vm = createViewModel()
+        vm.ignoredNodeCount.test {
+            assertEquals(2, expectMostRecentItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    private companion object {
+        const val SEARCH_PAUSE_MS = 250L
     }
 }

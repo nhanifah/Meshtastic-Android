@@ -163,17 +163,29 @@ class MeshMessageProcessorImpl(
         val channel = proto.channel
         val (type, message) =
             when {
-                proto.log_record != null -> "LogRecord" to proto.log_record.toString()
+                proto.log_record != null -> "LogRecord" to ""
+
+                // Rendered from fromRadio when viewed (TR-07).
                 proto.rebooted != null -> "Rebooted" to proto.rebooted.toString()
+
                 proto.xmodemPacket != null -> "XmodemPacket" to proto.xmodemPacket.toString()
+
                 proto.deviceuiConfig != null -> "DeviceUIConfig" to proto.deviceuiConfig.toString()
+
                 proto.fileInfo != null -> "FileInfo" to proto.fileInfo.toString()
+
                 myInfo != null -> "MyInfo" to myInfo.toOneLineString()
+
                 nodeInfo != null -> "NodeInfo" to nodeInfo.toPIIString()
+
                 config != null -> "Config" to config.toOneLineString()
+
                 moduleConfig != null -> "ModuleConfig" to moduleConfig.toOneLineString()
+
                 channel != null -> "Channel" to channel.toOneLineString()
+
                 proto.clientNotification != null -> "ClientNotification" to proto.clientNotification.toString()
+
                 else -> return
             }
 
@@ -282,7 +294,8 @@ class MeshMessageProcessorImpl(
                 uuid = Uuid.random().toString(),
                 message_type = "Packet",
                 received_date = nowMillis,
-                raw_message = packet.toString(),
+                // The debug view renders packet rows from fromRadio; a toString() copy per packet is waste (TR-07).
+                raw_message = "",
                 fromNum = if (packet.from == myNodeNum) MeshLog.NODE_NUM_LOCAL else packet.from,
                 portNum = decoded.portnum.value,
                 fromRadio = FromRadio.Builder().also { wb -> wb.packet = packet }.build(),

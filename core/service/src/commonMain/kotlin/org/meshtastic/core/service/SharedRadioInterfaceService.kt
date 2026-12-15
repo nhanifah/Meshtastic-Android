@@ -470,11 +470,16 @@ class SharedRadioInterfaceService(
     override val serviceScope: CoroutineScope
         get() = _serviceScope
 
-    private var _serviceScope = CoroutineScope(dispatchers.io + SupervisorJob())
+    // Written under transportMutex but read without it (transports and the factory via serviceScope, the heartbeat via
+    // runningTransportId, setDeviceAddress via isStarted), so every field below is @Volatile: a stale read here means
+    // launching on an already-cancelled scope, which is a silent no-op (TR-12).
+    @Volatile private var _serviceScope = CoroutineScope(dispatchers.io + SupervisorJob())
 
     @Volatile private var radioTransport: RadioTransport? = null
-    private var runningTransportId: InterfaceId? = null
-    private var isStarted = false
+
+    @Volatile private var runningTransportId: InterfaceId? = null
+
+    @Volatile private var isStarted = false
 
     /**
      * True while an explicit connection lifecycle is active (set by [connect]/[setDeviceAddress], cleared by
@@ -617,17 +622,22 @@ class SharedRadioInterfaceService(
 
                 bluetoothRepository.state
                     .onEach { state ->
-                        transportMutex.withLock {
-                            if (state.enabled) {
-                                // Environmental recovery only: don't wake a transport the user has
-                                // explicitly disconnected from. stopTransportLocked() below still fires on
-                                // BLE-disabled to tear down a running BLE link, but we deliberately do NOT
-                                // clear connectionRequested here — that is disconnect()'s job.
-                                if (connectionRequested && !radioOperationLock.suppressesTransport) {
-                                    startTransportLocked()
+                        // Contain failures per emission. These watchers live for the process; the terminal .catch
+                        // below would end the flow on the first factory/teardown exception and with it every later
+                        // Bluetooth recovery (TR-02). Cancellation still propagates.
+                        ignoreExceptionSuspend {
+                            transportMutex.withLock {
+                                if (state.enabled) {
+                                    // Environmental recovery only: don't wake a transport the user has
+                                    // explicitly disconnected from. stopTransportLocked() below still fires on
+                                    // BLE-disabled to tear down a running BLE link, but we deliberately do NOT
+                                    // clear connectionRequested here — that is disconnect()'s job.
+                                    if (connectionRequested && !radioOperationLock.suppressesTransport) {
+                                        startTransportLocked()
+                                    }
+                                } else if (runningTransportId == InterfaceId.BLUETOOTH) {
+                                    stopTransportLocked()
                                 }
-                            } else if (runningTransportId == InterfaceId.BLUETOOTH) {
-                                stopTransportLocked()
                             }
                         }
                     }
@@ -636,14 +646,17 @@ class SharedRadioInterfaceService(
 
                 networkRepository.networkAvailable
                     .onEach { state ->
-                        transportMutex.withLock {
-                            if (state) {
-                                // Environmental recovery only — see the BLE listener above for rationale.
-                                if (connectionRequested && !radioOperationLock.suppressesTransport) {
-                                    startTransportLocked()
+                        // Per-emission containment, as for the Bluetooth watcher above (TR-02).
+                        ignoreExceptionSuspend {
+                            transportMutex.withLock {
+                                if (state) {
+                                    // Environmental recovery only — see the BLE listener above for rationale.
+                                    if (connectionRequested && !radioOperationLock.suppressesTransport) {
+                                        startTransportLocked()
+                                    }
+                                } else if (runningTransportId == InterfaceId.TCP) {
+                                    stopTransportLocked()
                                 }
-                            } else if (runningTransportId == InterfaceId.TCP) {
-                                stopTransportLocked()
                             }
                         }
                     }
@@ -1021,8 +1034,11 @@ class SharedRadioInterfaceService(
             try {
                 currentTransport?.close()
             } finally {
-                _serviceScope.cancel("stopping transport")
+                // Publish the replacement before cancelling the old scope, so a lock-free reader never sees a
+                // cancelled scope in the field: it gets either the old one (cancelled right after) or the new one.
+                val retiredScope = _serviceScope
                 _serviceScope = CoroutineScope(dispatchers.io + SupervisorJob())
+                retiredScope.cancel("stopping transport")
 
                 if (notifyPermanent && currentTransport != null) {
                     onDisconnect(isPermanent = true)

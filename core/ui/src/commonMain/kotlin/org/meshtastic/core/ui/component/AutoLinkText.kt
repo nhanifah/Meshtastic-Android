@@ -78,14 +78,28 @@ fun AutoLinkText(
     mentionName: ((String) -> String?)? = null,
     onMentionClick: ((String) -> Unit)? = null,
 ) {
-    // Keep the click handler out of the annotated-string cache key so a fresh lambda per recomposition
-    // doesn't force a rebuild; only text/name changes should.
-    val currentOnMentionClick by rememberUpdatedState(onMentionClick)
-    val annotatedString =
-        remember(text, linkStyles, mentionName) {
-            buildAnnotatedStringWithLinks(text, linkStyles, mentionName) { id -> currentOnMentionClick?.invoke(id) }
-        }
+    val annotatedString = rememberAutoLinkAnnotatedString(text, linkStyles, mentionName, onMentionClick)
     Text(text = annotatedString, modifier = modifier, style = style.copy(color = color), textAlign = textAlign)
+}
+
+/** The parsed, linkified form of [text], rebuilt only when what it displays changes. */
+@Composable
+internal fun rememberAutoLinkAnnotatedString(
+    text: String,
+    linkStyles: TextLinkStyles,
+    mentionName: ((String) -> String?)?,
+    onMentionClick: ((String) -> Unit)?,
+): AnnotatedString {
+    // Neither lambda is a cache key: callers hand down fresh instances on every recomposition, and a parse (markdown
+    // plus three link regexes) per visible row per node update is the cost this avoids. What the parse depends on is
+    // the text and the names its mention tokens resolve to now, so those are the key.
+    val currentOnMentionClick by rememberUpdatedState(onMentionClick)
+    val mentionIds = remember(text) { MENTION_TOKEN_REGEX.findAll(text).map { it.groupValues[1] }.distinct().toList() }
+    val mentionNames = mentionName?.let { resolve -> mentionIds.associateWith(resolve) }
+    return remember(text, linkStyles, mentionNames) {
+        val resolveSnapshot = mentionNames?.let { names -> { id: String -> names[id] } }
+        buildAnnotatedStringWithLinks(text, linkStyles, resolveSnapshot) { id -> currentOnMentionClick?.invoke(id) }
+    }
 }
 
 private const val MARKDOWN_DELIMITERS = "*~`["
@@ -103,9 +117,6 @@ private fun Int.shiftedBy(replacements: List<MentionReplacement>): Int {
     }
     return this + delta
 }
-
-private fun IntRange.shiftedBy(replacements: List<MentionReplacement>): IntRange =
-    first.shiftedBy(replacements) until (last + 1).shiftedBy(replacements)
 
 private fun InlineStyle.toSpanStyle(): SpanStyle = when (this) {
     InlineStyle.Bold -> SpanStyle(fontWeight = FontWeight.Bold)
@@ -137,8 +148,11 @@ internal fun buildAnnotatedStringWithLinks(
     // 2) Substitute each mention token with its live display name, then shift the markdown spans so they stay aligned.
     val substitution = substituteMentions(parsed.displayText, mentionName)
     val display = substitution.display
-    val styleSpans = parsed.styleSpans.map { it.range.shiftedBy(substitution.replacements) to it.style }
-    val linkSpans = parsed.linkSpans.map { it.range.shiftedBy(substitution.replacements) to it.url }
+    val shift = { range: IntRange ->
+        range.first.shiftedBy(substitution.replacements) until (range.last + 1).shiftedBy(substitution.replacements)
+    }
+    val styleSpans = parsed.styleSpans.map { shift(it.range) to it.style }
+    val linkSpans = parsed.linkSpans.map { shift(it.range) to it.url }
     val autoLinks = collectAutolinkMatches(display)
 
     return buildAnnotatedString {

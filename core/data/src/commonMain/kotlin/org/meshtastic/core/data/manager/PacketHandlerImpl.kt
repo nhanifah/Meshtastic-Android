@@ -24,14 +24,12 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.core.annotation.Single
 import org.meshtastic.core.common.di.ServiceScope
@@ -105,6 +103,19 @@ class PacketHandlerImpl(
          * Routing.Error.
          */
         private const val ERRNO_SHOULD_RELEASE = 35
+
+        /**
+         * Upper bound on packets waiting for the queue worker (TR-08). Without QueueStatus the worker drains one packet
+         * per [RESPONSE_TIMEOUT], so an unbounded backlog would grow for as long as callers keep sending. Overflow is
+         * refused at admission, which callers already surface (a data packet is marked ERROR).
+         */
+        internal const val MAX_QUEUED_PACKETS = 64
+
+        /** Backlog depth that earns one warning each time it is crossed upwards. */
+        internal const val QUEUE_DEPTH_WARN_THRESHOLD = MAX_QUEUED_PACKETS / 2
+
+        /** At most one queue-full warning per interval; the rest are counted into the next one. */
+        private val QUEUE_FULL_LOG_INTERVAL = 30.seconds
     }
 
     private var queueJob: Job? = null
@@ -113,7 +124,22 @@ class PacketHandlerImpl(
     // Lock-order invariant: acquire queueMutex before responseMutex whenever both are needed. Never acquire
     // responseMutex first on a path that can later need queueMutex, or admission and teardown can deadlock.
     private val queueMutex = Mutex()
-    private val queuedPackets = mutableListOf<QueuedPacket>()
+    private val queuedPackets = ArrayDeque<QueuedPacket>(MAX_QUEUED_PACKETS)
+    private val queueDepth = atomic(0)
+    private val queueFullCount = atomic(0)
+
+    // Guarded by queueMutex.
+    private var queueDepthWarned = false
+    private var lastQueueFullLogMillis: Long? = null
+    private var queueFullSinceLastLog = 0
+
+    /** Packets admitted but not yet taken by the queue worker. */
+    internal val queuedPacketDepth: Int
+        get() = queueDepth.value
+
+    /** Packets refused because the backlog was at [MAX_QUEUED_PACKETS]. */
+    internal val queueFullRejections: Int
+        get() = queueFullCount.value
 
     // Marks the current queue generation as drained. The next admission clears it so reconnect recovery can start a
     // fresh worker; stale workers retain their generation and cannot replace that worker.
@@ -191,6 +217,8 @@ class PacketHandlerImpl(
 
         data object DuplicateId : QueueAdmission
 
+        data object QueueFull : QueueAdmission
+
         data object ScopeInactive : QueueAdmission
 
         data object TransportUnavailable : QueueAdmission
@@ -222,7 +250,8 @@ class PacketHandlerImpl(
                     uuid = Uuid.random().toString(),
                     message_type = "Packet",
                     received_date = nowMillis,
-                    raw_message = packet.toString(),
+                    // The debug view renders packet rows from fromRadio; a toString() copy per packet is waste (TR-07).
+                    raw_message = "",
                     fromNum = MeshLog.NODE_NUM_LOCAL,
                     portNum = packet.decoded?.portnum?.value ?: 0,
                     fromRadio = FromRadio.Builder().also { wb -> wb.packet = packet }.build(),
@@ -266,6 +295,8 @@ class PacketHandlerImpl(
                 Logger.w { "Rejecting packet with reserved id=${packet.id.toUInt()}" }
                 false
             }
+
+            QueueAdmission.QueueFull -> false // Logged, rate-limited, at admission.
         }
     }
 
@@ -290,6 +321,8 @@ class PacketHandlerImpl(
                 Logger.w { "Rejecting duplicate awaited packet id=${packet.id.toUInt()}" }
                 AwaitedSendResult(status = AwaitedSendStatus.REJECTED)
             }
+
+            QueueAdmission.QueueFull -> AwaitedSendResult(status = AwaitedSendStatus.REJECTED)
         }
     }
 
@@ -338,6 +371,10 @@ class PacketHandlerImpl(
                 }
             }
             if (queueResponse.containsKey(packet.id)) return@responseLock QueueAdmission.DuplicateId
+            if (queuedPackets.size >= MAX_QUEUED_PACKETS) {
+                recordQueueFullLocked(packet)
+                return@responseLock QueueAdmission.QueueFull
+            }
 
             val pending =
                 PendingResponse(
@@ -347,13 +384,14 @@ class PacketHandlerImpl(
                 )
             queueResponse[packet.id] = pending
             queueStopped = false // Allow queue to resume after a disconnect/reconnect cycle.
-            queuedPackets.add(
+            queuedPackets.addLast(
                 QueuedPacket(
                     packet = packet,
                     pending = pending,
                     expectedConnectionVersion = expectedConnectionVersion,
                 ),
             )
+            onQueueDepthChangedLocked()
             startPacketQueueLocked()
             QueueAdmission.Admitted(pending)
         }
@@ -389,6 +427,7 @@ class PacketHandlerImpl(
                     queueJob = null
                     queueGeneration++
                     queuedPackets.clear()
+                    onQueueDepthChangedLocked()
                     completePendingResponses(AwaitedSendStatus.TRANSPORT_STOPPED)
                 }
                 changeStatusesNow(failedPacketIds, MessageStatus.ERROR, PERSISTED_STATUS_SHUTDOWN_WAIT)
@@ -452,7 +491,7 @@ class PacketHandlerImpl(
             scope.handledLaunch(start = CoroutineStart.UNDISPATCHED) {
                 try {
                     while (connectionStateProvider.connectionState.value == ConnectionState.Connected) {
-                        val queuedPacket = queueMutex.withLock { queuedPackets.removeFirstOrNull() } ?: break
+                        val queuedPacket = queueMutex.withLock { takeNextQueuedPacketLocked() } ?: break
                         processQueuedPacket(queuedPacket)
                     }
                 } finally {
@@ -468,17 +507,22 @@ class PacketHandlerImpl(
         try {
             val response = sendPacket(packet, pending, expectedConnectionVersion)
             Logger.d { "queueJob packet id=${packet.id.toUInt()} waiting for QueueStatus" }
-            val status = withTimeout(RESPONSE_TIMEOUT) { response.await() }
-            Logger.d { "queueJob packet id=${packet.id.toUInt()} queue status $status" }
-            if (status != AwaitedSendStatus.ACCEPTED) changeStatus(packet, MessageStatus.ERROR)
-            removePendingIfTerminal(packet.id, pending)
-        } catch (_: TimeoutCancellationException) {
-            Logger.d { "queueJob packet id=${packet.id.toUInt()} queue response timeout" }
-            responseMutex.withLock {
-                // QueueStatus is a bounded, lossy phone-side signal in firmware. A timeout after transport dispatch is
-                // therefore inconclusive: release the local queue stage, but keep any strict routing waiter alive.
-                pending.completeQueue(AwaitedSendStatus.TIMED_OUT, routingTerminal = false)
-                removePendingIfTerminalLocked(packet.id, pending)
+            // withTimeoutOrNull keeps our own response timeout apart from an outer cancellation (CC-03): a timeout of
+            // an enclosing withTimeout is also a TimeoutCancellationException and must reach the cancellation branch.
+            val status = withTimeoutOrNull(RESPONSE_TIMEOUT) { response.await() }
+            if (status == null) {
+                Logger.d { "queueJob packet id=${packet.id.toUInt()} queue response timeout" }
+                responseMutex.withLock {
+                    // QueueStatus is a bounded, lossy phone-side signal in firmware. A timeout after transport
+                    // dispatch is therefore inconclusive: release the local queue stage, but keep any strict routing
+                    // waiter alive.
+                    pending.completeQueue(AwaitedSendStatus.TIMED_OUT, routingTerminal = false)
+                    removePendingIfTerminalLocked(packet.id, pending)
+                }
+            } else {
+                Logger.d { "queueJob packet id=${packet.id.toUInt()} queue status $status" }
+                if (status != AwaitedSendStatus.ACCEPTED) changeStatus(packet, MessageStatus.ERROR)
+                removePendingIfTerminal(packet.id, pending)
             }
         } catch (e: CancellationException) {
             withContext(NonCancellable) {
@@ -529,7 +573,38 @@ class PacketHandlerImpl(
     private suspend fun stopAndDrainPacketQueueLocked(): List<PacketStatusTarget> {
         queueStopped = true
         queuedPackets.clear()
+        onQueueDepthChangedLocked()
         return completePendingResponses(AwaitedSendStatus.TRANSPORT_STOPPED)
+    }
+
+    private fun takeNextQueuedPacketLocked(): QueuedPacket? =
+        queuedPackets.removeFirstOrNull().also { onQueueDepthChangedLocked() }
+
+    /** Publishes the backlog depth and warns once each time it climbs past [QUEUE_DEPTH_WARN_THRESHOLD]. */
+    private fun onQueueDepthChangedLocked() {
+        val depth = queuedPackets.size
+        queueDepth.value = depth
+        if (depth >= QUEUE_DEPTH_WARN_THRESHOLD && !queueDepthWarned) {
+            queueDepthWarned = true
+            Logger.w { "outgoing packet queue depth $depth of $MAX_QUEUED_PACKETS; the radio is not draining it" }
+        } else if (depth < QUEUE_DEPTH_WARN_THRESHOLD / 2) {
+            queueDepthWarned = false
+        }
+    }
+
+    private fun recordQueueFullLocked(packet: MeshPacket) {
+        queueFullCount.incrementAndGet()
+        queueFullSinceLastLog++
+        val now = nowMillis
+        val last = lastQueueFullLogMillis
+        if (last == null || now - last >= QUEUE_FULL_LOG_INTERVAL.inWholeMilliseconds) {
+            Logger.w {
+                "Rejecting packet id=${packet.id.toUInt()}: outgoing queue is full ($MAX_QUEUED_PACKETS); " +
+                    "$queueFullSinceLastLog rejected since the last report"
+            }
+            lastQueueFullLogMillis = now
+            queueFullSinceLastLog = 0
+        }
     }
 
     override fun rearmSendAckTimeouts() {
@@ -742,8 +817,8 @@ class PacketHandlerImpl(
     private fun insertMeshLog(packetToSave: MeshLog) {
         scope.handledLaunch {
             Logger.d {
-                "insert: ${packetToSave.message_type} = " +
-                    "${packetToSave.raw_message.toOneLineString()} from=${packetToSave.fromNum}"
+                "insert: ${packetToSave.message_type} port=${packetToSave.portNum} " +
+                    "id=${packetToSave.meshPacket?.id?.toUInt()} from=${packetToSave.fromNum}"
             }
             meshLogRepository.value.insert(packetToSave)
         }

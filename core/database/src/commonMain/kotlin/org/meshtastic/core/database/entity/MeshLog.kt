@@ -47,7 +47,16 @@ import org.meshtastic.core.model.MeshLog as ExternalMeshLog
 @Suppress("EmptyCatchBlock", "SwallowedException", "ConstructorParameterNaming")
 @Entity(
     tableName = "log",
-    indices = [Index(value = ["from_num"]), Index(value = ["port_num"]), Index(value = ["received_date"])],
+    // Every hot query filters on from_num and/or port_num and reads newest first, so each index ends in received_date
+    // and the rows come back in order without a temp B-tree sort. The single-column from_num and port_num indexes
+    // were prefixes of these and are gone.
+    indices =
+    [
+        Index(value = ["from_num", "port_num", "received_date"]),
+        Index(value = ["from_num", "received_date"]),
+        Index(value = ["port_num", "received_date"]),
+        Index(value = ["received_date"]),
+    ],
 )
 data class MeshLog(
     @PrimaryKey val uuid: String,
@@ -93,6 +102,17 @@ data class MeshLog(
         const val NODE_NUM_LOCAL = 0
     }
 }
+
+/**
+ * A cheap fingerprint of one slice of `log`: how many rows it holds, its newest rowid and its newest receive time. A
+ * Flow over it re-runs on every write to `log` like any other, but reads only index entries, so a repository can reload
+ * and decode the slice's rows only when this changes instead of on every packet any node sends.
+ */
+data class LogSliceVersion(
+    @ColumnInfo(name = "row_count") val rowCount: Long,
+    @ColumnInfo(name = "max_rowid") val maxRowId: Long?,
+    @ColumnInfo(name = "max_received_date") val maxReceivedDate: Long?,
+)
 
 /** A [MeshLog] with its rowid, the cursor that continues a receive-order page read. */
 data class MeshLogRow(@ColumnInfo(name = "log_rowid") val rowId: Long, @Embedded val log: MeshLog)

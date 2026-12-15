@@ -28,7 +28,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -41,7 +40,6 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import org.meshtastic.core.common.util.ioDispatcher
 import org.meshtastic.core.model.util.anonymize
 import kotlin.concurrent.Volatile
@@ -201,7 +199,7 @@ class KableBleConnection(private val scope: CoroutineScope, private val loggingC
                         Logger.w {
                             "[${device.address.anonymize()}] autoConnect also failed; deferring to outer reconnect loop"
                         }
-                        _connectionState.emit(BleConnectionState.Disconnected(DisconnectReason.ConnectionFailed))
+                        _connectionState.emit(BleConnectionState.Disconnected(DisconnectReason.ConnectionFailed(e)))
                         throw e
                     }
                     Logger.d { "[${device.address.anonymize()}] Direct connect failed, falling back to autoConnect" }
@@ -214,28 +212,15 @@ class KableBleConnection(private val scope: CoroutineScope, private val loggingC
         // would have kept iterating; the bounded loop defers to the outer reconnect policy.
         // Guard against false-positive Connected by verifying state here.
         if (p.state.value !is State.Connected) {
-            _connectionState.emit(BleConnectionState.Disconnected(DisconnectReason.ConnectionFailed))
+            _connectionState.emit(BleConnectionState.Disconnected(DisconnectReason.ConnectionFailed()))
             throw NotConnectedException(
                 "Failed to establish connection after bounded attempts (state=${p.state.value})",
             )
         }
     }
 
-    @Suppress("TooGenericExceptionCaught", "SwallowedException")
-    override suspend fun connectAndAwait(device: BleDevice, timeout: Duration): BleConnectionState = try {
-        withTimeout(timeout) {
-            connect(device)
-            BleConnectionState.Connected
-        }
-    } catch (_: TimeoutCancellationException) {
-        // Our own timeout expired — treat as a failed attempt so callers can retry.
-        BleConnectionState.Disconnected(DisconnectReason.Timeout)
-    } catch (e: CancellationException) {
-        // External cancellation (scope closed) — must propagate.
-        throw e
-    } catch (_: Exception) {
-        BleConnectionState.Disconnected(DisconnectReason.ConnectionFailed)
-    }
+    override suspend fun connectAndAwait(device: BleDevice, timeout: Duration): BleConnectionState =
+        connectWithin(timeout) { connect(device) }
 
     override suspend fun disconnect() = withContext(NonCancellable) {
         // Emit Disconnected before cancelling stateJob so downstream collectors see the
@@ -273,7 +258,7 @@ class KableBleConnection(private val scope: CoroutineScope, private val loggingC
         val p = peripheral ?: error("Not connected")
         val cScope = connectionScope ?: error("No active connection scope")
         val service = KableBleService(p, serviceUuid)
-        return withTimeout(timeout) {
+        return withProfileTimeout(timeout) {
             // Shared BLE profile guard: wait for Kable service discovery before handing out the service, and map a
             // connection-scope shutdown during caller setup to NotConnectedException instead of waiting for timeout.
             withContext(ioDispatcher) {

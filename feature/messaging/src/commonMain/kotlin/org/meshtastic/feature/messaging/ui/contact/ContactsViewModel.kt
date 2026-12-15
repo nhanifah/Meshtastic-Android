@@ -18,16 +18,22 @@ package org.meshtastic.feature.messaging.ui.contact
 
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import org.jetbrains.compose.resources.getString
 import org.koin.core.annotation.KoinViewModel
 import org.meshtastic.core.common.util.ioDispatcher
+import org.meshtastic.core.di.CoroutineDispatchers
 import org.meshtastic.core.model.Contact
 import org.meshtastic.core.model.ContactKey
+import org.meshtastic.core.model.ContactSettings
 import org.meshtastic.core.model.DataPacket
 import org.meshtastic.core.model.MyNodeInfo
 import org.meshtastic.core.model.NodeAddress
@@ -36,6 +42,7 @@ import org.meshtastic.core.model.isBroadcast
 import org.meshtastic.core.model.isFromLocal
 import org.meshtastic.core.model.util.getChannel
 import org.meshtastic.core.repository.ConnectionStateProvider
+import org.meshtastic.core.repository.ContactMessageCounts
 import org.meshtastic.core.repository.NodeRepository
 import org.meshtastic.core.repository.PacketRepository
 import org.meshtastic.core.repository.RadioConfigRepository
@@ -49,6 +56,7 @@ import org.meshtastic.proto.ChannelSet
 import org.meshtastic.proto.PortNum
 import kotlin.collections.map as collectionsMap
 
+@Suppress("LongParameterList") // Injected collaborators; grouping them would only hide the dependencies.
 @KoinViewModel
 class ContactsViewModel(
     private val savedStateHandle: SavedStateHandle,
@@ -58,6 +66,7 @@ class ContactsViewModel(
     radioConfigRepository: RadioConfigRepository,
     connectionStateProvider: ConnectionStateProvider,
     uiPrefs: UiPrefs,
+    dispatchers: CoroutineDispatchers,
 ) : ViewModel() {
     val ourNodeInfo = nodeRepository.ourNodeInfo
 
@@ -106,17 +115,40 @@ class ContactsViewModel(
         combine(keyedNodeNums, displayNames) { keyed, names -> keyed to names }
 
     /**
+     * One subscription to the contact-settings table, shared by [contactList] and [contactSettings]. Replays the last
+     * value without an initial placeholder, so the list is never built once with every conversation unmuted and
+     * unpinned.
+     */
+    private val sharedContactSettings: Flow<Map<String, ContactSettings>> =
+        packetRepository
+            .getContactSettings()
+            .shareIn(viewModelScope, SharingStarted.WhileSubscribed(SETTINGS_STOP_TIMEOUT_MS), replay = 1)
+
+    /** Per-conversation settings (mute, filtering, draft…) for the screen. A property, so recomposition reuses it. */
+    val contactSettings: StateFlow<Map<String, ContactSettings>> =
+        sharedContactSettings.stateInWhileSubscribed(initialValue = emptyMap())
+
+    /**
+     * Each conversation's latest message with its message and unread counts. The counts come from one grouped query
+     * kept current alongside the contacts, rather than two count queries per conversation on every emission.
+     */
+    private val contactsWithCounts: Flow<Pair<Map<String, DataPacket>, Map<String, ContactMessageCounts>>> =
+        combine(packetRepository.getContacts(), packetRepository.getContactMessageCounts()) { contacts, counts ->
+            contacts to counts
+        }
+
+    /**
      * Flat contact list (channels + DMs) with empty-channel placeholders merged in, consumed by both ContactsScreen and
      * ShareScreen. ContactsScreen groups it into collapsible Channels/DirectMessages sections at render time.
      */
     val contactList =
         combine(
             identityFlow,
-            packetRepository.getContacts(),
+            contactsWithCounts,
             channels,
-            packetRepository.getContactSettings(),
+            sharedContactSettings,
             nodeProjection,
-        ) { identity, contacts, channelSet, settings, projection ->
+        ) { identity, (contacts, counts), channelSet, settings, projection ->
             val keyedNodes = projection.first
             val voiceNote = getString(Res.string.voice_note)
             val (myNodeInfo, _) = identity
@@ -169,8 +201,8 @@ class ContactsViewModel(
                     lastMessageStatus = packetData.status,
                     lastMessageText =
                     previewOf(packetData, voiceNote)?.let { if (fromLocal) it else "$shortName: $it" },
-                    unreadCount = packetRepository.getUnreadCount(contactKey),
-                    messageCount = packetRepository.getMessageCount(contactKey),
+                    unreadCount = counts[contactKey]?.unreadCount ?: 0,
+                    messageCount = counts[contactKey]?.messageCount ?: 0,
                     isMuted = settings[contactKey]?.isMuted == true,
                     draft = settings[contactKey]?.draft.orEmpty(),
                     isPinned = settings[contactKey]?.pinned == true,
@@ -189,6 +221,8 @@ class ContactsViewModel(
                 )
             }
         }
+            // Mapping every conversation is the heavy part of an emission; keep it off the main thread.
+            .flowOn(dispatchers.default)
             .stateInWhileSubscribed(initialValue = emptyList())
 
     fun getNode(userId: String?) = nodeRepository.getNode(userId ?: NodeAddress.ID_BROADCAST)
@@ -212,8 +246,6 @@ class ContactsViewModel(
         contacts.forEach { packetRepository.markContactUnread(it) }
     }
 
-    fun getContactSettings() = packetRepository.getContactSettings()
-
     fun setContactFilteringDisabled(contactKey: String, disabled: Boolean) {
         safeLaunch(context = ioDispatcher, tag = "setContactFilteringDisabled") {
             packetRepository.setContactFilteringDisabled(contactKey, disabled)
@@ -232,6 +264,7 @@ class ContactsViewModel(
 
     companion object {
         private const val KEY_COLLAPSED_SECTIONS = "collapsed_contact_sections"
+        private const val SETTINGS_STOP_TIMEOUT_MS = 5_000L
 
         /** A retired channel has no slot number to show as an avatar, so its name is abbreviated instead. */
         private const val RETIRED_SHORT_NAME_LENGTH = 4

@@ -27,6 +27,7 @@ import dev.mokkery.answering.returns
 import dev.mokkery.every
 import dev.mokkery.matcher.any
 import dev.mokkery.mock
+import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +38,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -1410,6 +1412,100 @@ class SharedRadioInterfaceServiceLivenessTest {
     }
 
     /**
+     * TR-02: the Bluetooth watcher must outlive a failed recovery attempt. It used to end in a terminal `.catch {}`, so
+     * one factory exception during a BT-on recovery ended the flow and no later toggle could bring the transport back.
+     */
+    @Test
+    fun `BLE recovery survives a factory failure and restarts on the next toggle`() = runTest(testDispatcher) {
+        clock = 0L
+        var failNextCreate = false
+        val service =
+            createConnectedService(
+                "xAA:BB:CC:DD:EE:FF",
+                transportProvider = {
+                    if (failNextCreate) {
+                        failNextCreate = false
+                        throw IllegalStateException("simulated transport factory failure")
+                    }
+                    FakeRadioTransport().also { createdTransports.add(it) }
+                },
+            )
+        try {
+            assertEquals(1, createdTransports.size)
+
+            bluetoothRepository.setBluetoothEnabled(false)
+            testDispatcher.scheduler.runCurrent()
+            advanceTimeBy(1_000L)
+
+            // First recovery attempt throws inside the watcher.
+            failNextCreate = true
+            bluetoothRepository.setBluetoothEnabled(true)
+            testDispatcher.scheduler.runCurrent()
+            advanceTimeBy(1_000L)
+            assertEquals(1, createdTransports.size, "the failed recovery must not have published a transport")
+
+            // Second toggle: the watcher must still be alive and start the transport.
+            bluetoothRepository.setBluetoothEnabled(false)
+            testDispatcher.scheduler.runCurrent()
+            advanceTimeBy(1_000L)
+            bluetoothRepository.setBluetoothEnabled(true)
+            testDispatcher.scheduler.runCurrent()
+            advanceTimeBy(1_000L)
+
+            assertEquals(2, createdTransports.size, "BT watcher must survive a failed recovery attempt")
+        } finally {
+            service.disconnect()
+            advanceTimeBy(1_000L)
+        }
+    }
+
+    /** TR-02: network-available counterpart of the BLE watcher survival test above. */
+    @Test
+    fun `network recovery survives a factory failure and restarts on the next network change`() =
+        runTest(testDispatcher) {
+            clock = 0L
+            var failNextCreate = false
+            val network = MutableStateFlow(true)
+            val service =
+                createConnectedService(
+                    "t192.168.0.10",
+                    transportProvider = {
+                        if (failNextCreate) {
+                            failNextCreate = false
+                            throw IllegalStateException("simulated transport factory failure")
+                        }
+                        FakeRadioTransport().also { createdTransports.add(it) }
+                    },
+                    networkAvailability = network,
+                )
+            try {
+                assertEquals(1, createdTransports.size)
+
+                network.value = false
+                testDispatcher.scheduler.runCurrent()
+                advanceTimeBy(1_000L)
+
+                failNextCreate = true
+                network.value = true
+                testDispatcher.scheduler.runCurrent()
+                advanceTimeBy(1_000L)
+                assertEquals(1, createdTransports.size)
+
+                network.value = false
+                testDispatcher.scheduler.runCurrent()
+                advanceTimeBy(1_000L)
+                network.value = true
+                testDispatcher.scheduler.runCurrent()
+                advanceTimeBy(1_000L)
+
+                assertEquals(2, createdTransports.size, "network watcher must survive a failed recovery attempt")
+            } finally {
+                service.disconnect()
+                advanceTimeBy(1_000L)
+            }
+        }
+
+    /**
      * Network/TCP counterpart to `BLE state recovery does not restart transport after explicit disconnect`.
      *
      * The [networkRepository.networkAvailable] listener (see `initStateListeners`) consults the same
@@ -1602,6 +1698,59 @@ class SharedRadioInterfaceServiceLivenessTest {
                 "restartTransport must NOT write any bytes to the old transport (sendPoliteDisconnect=false)",
             )
         } finally {
+            service.disconnect()
+            advanceTimeBy(1_000L)
+        }
+    }
+
+    /**
+     * TR-12 / CC-08 stress: lock-free readers (transports reading serviceScope, senders racing teardown) run on real
+     * threads while the transport is cycled. The published scope must never be observed already cancelled — teardown
+     * now publishes the replacement before cancelling the old one — and every cycle must leave exactly one live
+     * transport. Against the old cancel-then-assign order this fails on every run.
+     */
+    @Test
+    fun `restartTransport loop with concurrent sends and scope reads stays consistent`() = runTest(testDispatcher) {
+        clock = 0L
+        val service = createConnectedService("xAA:BB:CC:DD:EE:FF")
+        val running = atomic(true)
+        val cancelledScopeReads = atomic(0)
+        val reads = atomic(0)
+        try {
+            val readers =
+                List(STRESS_READERS) {
+                    launch(Dispatchers.Default) {
+                        while (running.value) {
+                            // A reader may legitimately hold the previous scope while it is retired; what must
+                            // never
+                            // happen is the *published* field still holding a scope that is already cancelled.
+                            val scope = service.serviceScope
+                            if (!scope.isActive && service.serviceScope === scope) {
+                                cancelledScopeReads.incrementAndGet()
+                            }
+                            reads.incrementAndGet()
+                            service.trySendToRadio(byteArrayOf(1, 2, 3))
+                        }
+                    }
+                }
+            repeat(STRESS_RESTARTS) {
+                service.restartTransport()
+                service.onConnect()
+            }
+            running.value = false
+            readers.forEach { it.join() }
+
+            assertTrue(reads.value > 0, "readers must have raced the restarts")
+            assertEquals(0, cancelledScopeReads.value, "a lock-free reader saw a cancelled serviceScope")
+            assertEquals(STRESS_RESTARTS + 1, createdTransports.size)
+            assertTrue(
+                createdTransports.dropLast(1).all { it.closeCalled },
+                "every replaced transport must be closed",
+            )
+            assertFalse(createdTransports.last().closeCalled, "the current transport must stay open")
+            assertTrue(service.serviceScope.isActive)
+        } finally {
+            running.value = false
             service.disconnect()
             advanceTimeBy(1_000L)
         }
@@ -2523,3 +2672,6 @@ class SharedRadioInterfaceServiceLivenessTest {
         }
     }
 }
+
+private const val STRESS_READERS = 4
+private const val STRESS_RESTARTS = 200

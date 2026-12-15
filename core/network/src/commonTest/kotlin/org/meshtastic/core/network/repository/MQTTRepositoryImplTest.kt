@@ -40,6 +40,7 @@ import org.meshtastic.core.common.BuildConfigProvider
 import org.meshtastic.core.common.util.safeCatching
 import org.meshtastic.core.di.CoroutineDispatchers
 import org.meshtastic.core.model.MqttJsonPayload
+import org.meshtastic.core.network.transport.ReconnectBackoff
 import org.meshtastic.core.testing.FakeNodeRepository
 import org.meshtastic.core.testing.FakeRadioConfigRepository
 import org.meshtastic.mqtt.ConnectionState
@@ -58,6 +59,7 @@ import org.meshtastic.proto.LocalModuleConfig
 import org.meshtastic.proto.MeshPacket
 import org.meshtastic.proto.ModuleConfig
 import org.meshtastic.proto.ServiceEnvelope
+import kotlin.random.Random
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -67,6 +69,8 @@ import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MQTTRepositoryImplTest {
@@ -424,6 +428,41 @@ class MQTTRepositoryImplTest {
         runCurrent()
         assertEquals(2, harness.client.connectCalls.size)
         assertEquals(1, harness.client.subscribeCalls.size)
+
+        collector.cancelAndJoin()
+        runCurrent()
+    }
+
+    /**
+     * TR-09: the default broker is shared by every client, so after a broker restart they must not all retry on the
+     * same exponential schedule. Each retry waits a uniformly random delay in `[0, ceiling]` (full jitter).
+     */
+    @Test
+    fun `connect retries use full jitter bounded by the exponential ceiling`() = runTest {
+        val client = FakeMqttClientSession()
+        repeat(JITTER_RETRIES) {
+            client.failConnectWith(MqttException.ConnectionLost(ReasonCode.UNSPECIFIED_ERROR, "offline"))
+        }
+        val connectTimes = mutableListOf<Long>()
+        client.onConnectCall = { connectTimes += testScheduler.currentTime }
+        val backoff =
+            ReconnectBackoff(1.seconds, 30.seconds, ReconnectBackoff.Jitter.Full, random = Random(JITTER_SEED))
+        val ceilings = ReconnectBackoff(1.seconds, 30.seconds, ReconnectBackoff.Jitter.None)
+        val harness = createHarness(client = client, reconnectBackoff = backoff)
+
+        val collector = startProxyCollection(harness.repository)
+        advanceTimeBy(30.minutes.inWholeMilliseconds)
+        runCurrent()
+
+        val gaps = connectTimes.zipWithNext { a, b -> b - a }
+        assertEquals(JITTER_RETRIES, gaps.size, "every failed connect must be retried")
+        gaps.forEachIndexed { index, gap ->
+            val ceiling = ceilings.ceiling(index + 1).inWholeMilliseconds
+            assertTrue(gap in 0..ceiling, "retry ${index + 1} waited ${gap}ms, outside [0, $ceiling]")
+        }
+        val atCeiling =
+            gaps.withIndex().count { (index, gap) -> gap == ceilings.ceiling(index + 1).inWholeMilliseconds }
+        assertTrue(atCeiling < gaps.size / 2, "retries must be spread below the ceiling, got $gaps")
 
         collector.cancelAndJoin()
         runCurrent()
@@ -981,6 +1020,8 @@ class MQTTRepositoryImplTest {
         radioConfigRepository: FakeRadioConfigRepository = defaultRadioConfigRepository(),
         nodeRepository: FakeNodeRepository = FakeNodeRepository().apply { setMyId("!12345678") },
         client: FakeMqttClientSession = FakeMqttClientSession(),
+        // Deterministic by default so timing assertions in other tests stay exact; the jitter test passes its own.
+        reconnectBackoff: ReconnectBackoff = ReconnectBackoff(1.seconds, 30.seconds, ReconnectBackoff.Jitter.None),
     ): RepositoryHarness {
         val dispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
         val setups = mutableListOf<MqttClientSetup>()
@@ -994,12 +1035,14 @@ class MQTTRepositoryImplTest {
                     setups += setup
                     client
                 },
+                reconnectBackoff = reconnectBackoff,
             )
         return RepositoryHarness(repository = repository, client = client, setups = setups)
     }
 
-    private fun TestScope.startProxyCollection(repository: MQTTRepositoryImpl): Job =
-        backgroundScope.launch { repository.proxyMessageFlow.collect {} }
+    private fun TestScope.startProxyCollection(repository: MQTTRepositoryImpl): Job = backgroundScope.launch {
+        repository.proxyMessageFlow.collect {}
+    }
 
     private fun defaultRadioConfigRepository(): FakeRadioConfigRepository = FakeRadioConfigRepository().apply {
         setChannelSet(
@@ -1042,8 +1085,11 @@ class MQTTRepositoryImplTest {
         private val subscribeFailures = ArrayDeque<Throwable>()
         private var publishGate: CompletableDeferred<Unit>? = null
 
+        var onConnectCall: () -> Unit = {}
+
         override suspend fun connect(endpoint: MqttEndpoint) {
             connectCalls += endpoint
+            onConnectCall()
             if (connectFailures.isNotEmpty()) throw connectFailures.removeFirst()
         }
 
@@ -1083,3 +1129,6 @@ class MQTTRepositoryImplTest {
         }
     }
 }
+
+private const val JITTER_RETRIES = 12
+private const val JITTER_SEED = 7

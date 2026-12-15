@@ -27,6 +27,7 @@ import androidx.room3.migration.Migration
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.execSQL
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import org.meshtastic.core.common.util.Exceptions
 import org.meshtastic.core.common.util.ioDispatcher
 import org.meshtastic.core.database.dao.BootloaderOtaQuirksDao
 import org.meshtastic.core.database.dao.ChannelSetDao
@@ -67,7 +68,9 @@ import org.meshtastic.core.database.entity.QuickChatAction
 import org.meshtastic.core.database.entity.RangeTestSampleEntity
 import org.meshtastic.core.database.entity.RangeTestSessionEntity
 import org.meshtastic.core.database.entity.ReactionEntity
+import org.meshtastic.core.database.entity.SFPP_PREFIX_BYTES
 import org.meshtastic.core.database.entity.TracerouteNodePositionEntity
+import org.meshtastic.core.model.MessageStatus
 
 @Database(
     entities =
@@ -167,8 +170,9 @@ import org.meshtastic.core.database.entity.TracerouteNodePositionEntity
         AutoMigration(from = 68, to = 69),
         AutoMigration(from = 69, to = 70),
         AutoMigration(from = 70, to = 71),
+        // 71 -> 72 is the manual MIGRATION_71_72 (query columns + indexes, backfilled in place).
     ],
-    version = 71,
+    version = 72,
     exportSchema = true,
 )
 @androidx.room3.ConstructedBy(MeshtasticDatabaseConstructor::class)
@@ -279,7 +283,72 @@ abstract class MeshtasticDatabase : RoomDatabase() {
             }
 
         /**
+         * Adds the columns and indexes the hot queries filter on, and backfills them from the data they mirror.
+         *
+         * Every change is in place (`ADD COLUMN`, `CREATE INDEX`): `packet` is never rebuilt, so its rowids stay put
+         * and the `packet_fts` external-content index stays valid (see [MIGRATION_52_53]).
+         * - `packet.status` mirrors `data.status` from the stored JSON, so the send queue reads `WHERE status = ?`
+         *   instead of decoding every packet. `status` is serialized by enum name; a missing or unknown name is
+         *   `UNKNOWN` (0), as [Converters.intToMessageStatus] reads it.
+         * - `packet.sfpp_prefix` and `reactions.sfpp_prefix` hold `substr(sfpp_hash, 1, 8)`, the key an SF++ status
+         *   event is matched on, so that lookup is an index seek instead of a `substr` over every row.
+         * - `log` gets composite indexes ending in `received_date` for the node-detail, chart and map Flows, replacing
+         *   the single-column `from_num` and `port_num` indexes they cover.
+         */
+        internal val MIGRATION_71_72: Migration =
+            object : Migration(71, 72) {
+                override suspend fun migrate(connection: SQLiteConnection) {
+                    connection.execSQL("ALTER TABLE `packet` ADD COLUMN `status` INTEGER NOT NULL DEFAULT 0")
+                    connection.execSQL(
+                        "UPDATE `packet` SET `status` = ${messageStatusFromJsonSql("`data`")} " +
+                            "WHERE json_extract(`data`, '$.status') IS NOT NULL",
+                    )
+                    connection.execSQL(
+                        "CREATE INDEX IF NOT EXISTS `index_packet_status_received_time` " +
+                            "ON `packet` (`status`, `received_time`)",
+                    )
+                    for (table in listOf("packet", "reactions")) {
+                        connection.execSQL("ALTER TABLE `$table` ADD COLUMN `sfpp_prefix` BLOB")
+                        connection.execSQL(
+                            "UPDATE `$table` SET `sfpp_prefix` = substr(`sfpp_hash`, 1, $SFPP_PREFIX_BYTES) " +
+                                "WHERE `sfpp_hash` IS NOT NULL",
+                        )
+                        connection.execSQL(
+                            "CREATE INDEX IF NOT EXISTS `index_${table}_sfpp_prefix` ON `$table` (`sfpp_prefix`)",
+                        )
+                    }
+                    connection.execSQL("DROP INDEX IF EXISTS `index_log_from_num`")
+                    connection.execSQL("DROP INDEX IF EXISTS `index_log_port_num`")
+                    connection.execSQL(
+                        "CREATE INDEX IF NOT EXISTS `index_log_from_num_port_num_received_date` " +
+                            "ON `log` (`from_num`, `port_num`, `received_date`)",
+                    )
+                    connection.execSQL(
+                        "CREATE INDEX IF NOT EXISTS `index_log_from_num_received_date` " +
+                            "ON `log` (`from_num`, `received_date`)",
+                    )
+                    connection.execSQL(
+                        "CREATE INDEX IF NOT EXISTS `index_log_port_num_received_date` " +
+                            "ON `log` (`port_num`, `received_date`)",
+                    )
+                }
+            }
+
+        /** SQL mapping the JSON `status` name in [column] to the ordinal [Converters] stores for a [MessageStatus]. */
+        private fun messageStatusFromJsonSql(column: String): String = MessageStatus.entries.joinToString(
+            separator = " ",
+            prefix = "CASE json_extract($column, '$.status') ",
+            postfix = " ELSE ${MessageStatus.UNKNOWN.ordinal} END",
+        ) {
+            "WHEN '${it.name}' THEN ${it.ordinal}"
+        }
+
+        /**
          * Configures a [RoomDatabase.Builder] with standard settings for this project.
+         *
+         * Destructive fallback is limited to the pre-export schemas 1 and 2. A blanket fallback silently wiped
+         * messages, nodes and logs for anyone who downgraded (beta to stable through F-Droid or Obtainium), and for any
+         * build that shipped a schema bump without its migration.
          *
          * All platforms force [setSingleConnectionPool]. Without it, Room defaults to a 4-reader pool for named
          * databases, and under coroutine cancellation churn (e.g. DB switches via `flatMapLatest`) the reader-pool
@@ -294,8 +363,11 @@ abstract class MeshtasticDatabase : RoomDatabase() {
          */
         @OptIn(ExperimentalCoroutinesApi::class)
         fun <T : RoomDatabase> RoomDatabase.Builder<T>.configureCommon(): RoomDatabase.Builder<T> =
-            this.fallbackToDestructiveMigration(dropAllTables = false)
-                .addMigrations(MIGRATION_52_53, MIGRATION_63_64)
+            // Only the schemas older than the first exported one (3) may still be dropped and recreated: no migration
+            // can start from them. Any other missing path, a downgrade included, fails the open and keeps the file.
+            this.fallbackToDestructiveMigrationFrom(dropAllTables = false, 1, 2)
+                .addCallback(DestructiveMigrationReporter)
+                .addMigrations(MIGRATION_52_53, MIGRATION_63_64, MIGRATION_71_72)
                 .setSingleConnectionPool()
                 .setConnectionPoolTimeout(ROOM_POOL_ACQUIRE_TIMEOUT)
                 .setQueryCoroutineContext(
@@ -324,3 +396,14 @@ object AutoMigration34to35 : AutoMigrationSpec
 /** Device links moved from the bundled `urls.json` to the resolved API; `original_url` is no longer stored. */
 @DeleteColumn(tableName = "device_link", columnName = "original_url")
 object AutoMigration42to43 : AutoMigrationSpec
+
+/** Reports the destructive migration Room still performs for schemas 1 and 2, so it never goes unseen. */
+private object DestructiveMigrationReporter : RoomDatabase.Callback() {
+    override suspend fun onDestructiveMigration(connection: SQLiteConnection) {
+        Exceptions.report(
+            IllegalStateException("Room recreated the database from a pre-export schema"),
+            "database-destructive-migration",
+            "Dropped and recreated a database whose schema predates every migration",
+        )
+    }
+}

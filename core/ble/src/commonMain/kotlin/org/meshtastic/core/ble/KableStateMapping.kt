@@ -51,7 +51,7 @@ fun State.Disconnected.Status?.toDisconnectReason(): DisconnectReason = when (th
 
     State.Disconnected.Status.Failed,
     State.Disconnected.Status.L2CapFailure,
-    -> DisconnectReason.ConnectionFailed
+    -> DisconnectReason.ConnectionFailed()
 
     State.Disconnected.Status.Timeout,
     State.Disconnected.Status.LinkManagerProtocolTimeout,
@@ -61,9 +61,9 @@ fun State.Disconnected.Status?.toDisconnectReason(): DisconnectReason = when (th
 
     State.Disconnected.Status.EncryptionTimedOut -> DisconnectReason.EncryptionFailed
 
-    State.Disconnected.Status.ConnectionLimitReached -> DisconnectReason.ConnectionFailed
+    State.Disconnected.Status.ConnectionLimitReached -> DisconnectReason.ConnectionFailed()
 
-    State.Disconnected.Status.UnknownDevice -> DisconnectReason.ConnectionFailed
+    State.Disconnected.Status.UnknownDevice -> DisconnectReason.ConnectionFailed()
 
     is State.Disconnected.Status.Unknown -> DisconnectReason.PlatformSpecific(status)
 }

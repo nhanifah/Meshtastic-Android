@@ -49,8 +49,13 @@ class BleReconnectPolicy(
         /** Connection attempt succeeded and then eventually disconnected. */
         data class Disconnected(val wasStable: Boolean, val wasIntentional: Boolean) : Outcome
 
-        /** Connection attempt failed with an exception. */
-        data class Failed(val error: Throwable) : Outcome
+        /**
+         * Connection attempt failed with an exception.
+         *
+         * @param isPermanent the failure cannot resolve by retrying (e.g. a revoked Bluetooth permission), so the
+         *   policy gives up at once instead of backing off forever.
+         */
+        data class Failed(val error: Throwable, val isPermanent: Boolean = false) : Outcome
     }
 
     /** Action the caller should take after the policy processes an outcome. */
@@ -71,6 +76,16 @@ class BleReconnectPolicy(
     internal var consecutiveFailures: Int = 0
         private set
 
+    /**
+     * Whether a session that lasted [uptime] counts as stable, which ends the failure streak and resets the backoff.
+     *
+     * Stable means it stayed up for [minStableConnection] *and* did not end in an internal failure (a write/read error
+     * that forced the disconnect). A short threshold let a link that dropped every few seconds reset the counter on
+     * every drop and reconnect forever without backing off (TR-03).
+     */
+    fun isStableSession(uptime: Duration, internalFailure: Throwable?): Boolean =
+        internalFailure == null && uptime >= minStableConnection
+
     /** Processes the outcome of a connection attempt and returns the action the caller should take. */
     fun processOutcome(outcome: Outcome): Action = when (outcome) {
         is Outcome.Disconnected -> {
@@ -89,6 +104,7 @@ class BleReconnectPolicy(
 
         is Outcome.Failed -> {
             consecutiveFailures++
+            if (outcome.isPermanent) return Action.GiveUp
             Logger.w { "Connection failed (consecutive failures: $consecutiveFailures)" }
             evaluateFailure()
         }
@@ -115,14 +131,20 @@ class BleReconnectPolicy(
      * @param attempt performs a single connection attempt and returns the outcome
      * @param onTransientDisconnect called when the policy decides to signal a transient disconnect
      * @param onPermanentDisconnect called when the policy gives up permanently
+     * @param initialSettleDelay settle applied before the first attempt only. Defaults to the full [settleDelay]; pass
+     *   less (down to zero) when no previous GATT session still needs to drain, e.g. the first connect after the user
+     *   picks a device. Later attempts always use [settleDelay].
      */
     suspend fun execute(
         attempt: suspend () -> Outcome,
         onTransientDisconnect: suspend (Throwable?) -> Unit,
         onPermanentDisconnect: suspend (Throwable?) -> Unit,
+        initialSettleDelay: Duration = settleDelay,
     ) {
+        var nextSettle = initialSettleDelay
         while (coroutineContext.isActive) {
-            delay(settleDelay)
+            delay(nextSettle)
+            nextSettle = settleDelay
 
             val outcome = attempt()
             val lastError = (outcome as? Outcome.Failed)?.error
@@ -142,7 +164,12 @@ class BleReconnectPolicy(
                 }
 
                 is Action.GiveUp -> {
-                    Logger.e { "Giving up after $consecutiveFailures consecutive failures" }
+                    if ((outcome as? Outcome.Failed)?.isPermanent == true) {
+                        // A user-fixable condition (e.g. revoked permission), not a defect: warn, don't report.
+                        Logger.w(lastError) { "Giving up: connection failure is permanent" }
+                    } else {
+                        Logger.e { "Giving up after $consecutiveFailures consecutive failures" }
+                    }
                     onPermanentDisconnect(lastError)
                     return
                 }
@@ -155,8 +182,9 @@ class BleReconnectPolicy(
         const val DEFAULT_FAILURE_THRESHOLD = 3
 
         /**
-         * Delay applied before every connection attempt (including the first) so the BLE stack and the firmware-side
-         * GATT session have time to settle.
+         * Delay applied before every reconnect attempt so the BLE stack and the firmware-side GATT session have time to
+         * settle. The first attempt only waits for whatever part of it is still owed to a recent GATT release (see
+         * [GattReleaseTracker]), so a first connect from the device picker starts immediately.
          *
          * Empirically validated against the meshtastic-client KMP SDK probes (Apr 2026): with a 1.5 s pause between
          * disconnect→reconnect cycles, 3/5–4/5 attempts failed mid-handshake (Stage1Draining timeouts) because the
@@ -165,7 +193,12 @@ class BleReconnectPolicy(
          * mature than btleplug+CoreBluetooth, but the firmware-side cleanup constraint is the same.
          */
         val DEFAULT_SETTLE_DELAY = 3.seconds
-        val DEFAULT_MIN_STABLE_CONNECTION = 5.seconds
+
+        /**
+         * Uptime after which a session counts as stable. A minute is past the config handshake and a few heartbeats, so
+         * a radio that keeps dropping right after connecting escalates the backoff instead of resetting it.
+         */
+        val DEFAULT_MIN_STABLE_CONNECTION = 60.seconds
 
         internal val RECONNECT_BASE_DELAY = 5.seconds
         internal val RECONNECT_MAX_DELAY = 60.seconds

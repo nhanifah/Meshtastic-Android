@@ -39,6 +39,15 @@ internal const val UF2_FLAG_FAMILY_ID = 0x2000L
 
 private const val UF2_MAGIC_START0 = 0x0A324655
 
+private const val UF2_MAGIC_END = 0x0AB16F30L
+
+/** Byte offsets of `blockNo`, `numBlocks` and the closing magic within a UF2 block. */
+private const val UF2_BLOCK_NO_OFFSET = 20
+
+private const val UF2_NUM_BLOCKS_OFFSET = 24
+
+private const val UF2_MAGIC_END_OFFSET = 508
+
 /** Bytes in a little-endian 32-bit field, and the mask/shift used to reassemble one. */
 private const val UINT32_BYTES = 4
 
@@ -72,6 +81,24 @@ internal fun uf2FamilyId(bytes: ByteArray): Long? {
     if (readLittleEndianUInt32(bytes, 0) != UF2_MAGIC_START0.toLong()) return null
     if (readLittleEndianUInt32(bytes, UF2_FLAGS_OFFSET) and UF2_FLAG_FAMILY_ID == 0L) return null
     return readLittleEndianUInt32(bytes, UF2_FAMILY_ID_OFFSET)
+}
+
+/**
+ * True when [bytes] is a whole UF2 image: a non-empty run of whole 512-byte blocks whose last block is the last one its
+ * own header declares (`blockNo == numBlocks - 1`).
+ *
+ * UF2 releases publish no digest, and a close-delimited HTTP body carries no length, so this structural check is what
+ * catches a download cut short before it is copied to the bootloader drive — which would otherwise flash a partial
+ * image. A concatenated multi-image UF2 still passes: each image's last block satisfies the same rule.
+ */
+@Suppress("ReturnCount") // guard clauses over a binary header
+internal fun isCompleteUf2(bytes: ByteArray): Boolean {
+    if (bytes.isEmpty() || bytes.size % UF2_BLOCK_BYTES != 0) return false
+    val last = bytes.size - UF2_BLOCK_BYTES
+    if (readLittleEndianUInt32(bytes, last) != UF2_MAGIC_START0.toLong()) return false
+    if (readLittleEndianUInt32(bytes, last + UF2_MAGIC_END_OFFSET) != UF2_MAGIC_END) return false
+    val numBlocks = readLittleEndianUInt32(bytes, last + UF2_NUM_BLOCKS_OFFSET)
+    return numBlocks > 0 && readLittleEndianUInt32(bytes, last + UF2_BLOCK_NO_OFFSET) == numBlocks - 1
 }
 
 private fun readLittleEndianUInt32(bytes: ByteArray, offset: Int): Long {

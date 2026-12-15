@@ -32,6 +32,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -358,6 +359,69 @@ class NymeaWifiServiceTest {
                 "Error code $code should map to '$expectedMessage', got '${result.message}'",
             )
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // Timeouts (CC-01 / MF-02): our own timeout must surface as a failure, never as cancellation
+    // -----------------------------------------------------------------------
+
+    @Test
+    fun `connect fails when no device advertises within the scan timeout`() = runTest {
+        val (service) = createService()
+
+        val result = service.connect()
+
+        assertTrue(result.isFailure, "A scan that finds nothing must fail, not cancel the caller")
+    }
+
+    @Test
+    fun `scanNetworks fails when the device never replies`() = runTest {
+        val connection = FakeBleConnection()
+        val (service, scanner) = createService(connection = connection)
+        connectService(service, scanner)
+
+        val result = service.scanNetworks()
+
+        assertTrue(result.isFailure, "A silent device must yield Result.failure, not a TimeoutCancellationException")
+    }
+
+    @Test
+    fun `provision returns Failure when the device never replies`() = runTest {
+        val connection = FakeBleConnection()
+        val (service, scanner) = createService(connection = connection)
+        connectService(service, scanner)
+
+        val result = service.provision("Net", "pass")
+
+        assertIs<ProvisionResult.Failure>(result)
+    }
+
+    @Test
+    fun `provision succeeds without an IP when only the GetConnection lookup times out`() = runTest {
+        val connection = FakeBleConnection()
+        val (service, scanner) = createService(connection = connection)
+        connectService(service, scanner)
+
+        emitResponse(connection, """{"c":1,"r":0}""")
+        val result = service.provision("MyNet", "password")
+
+        val success = assertIs<ProvisionResult.Success>(result)
+        assertNull(success.ipAddress)
+    }
+
+    @Test
+    fun `a late reply to an earlier command is not read as the answer to the next one`() = runTest {
+        val connection = FakeBleConnection()
+        val (service, scanner) = createService(connection = connection)
+        connectService(service, scanner)
+
+        // A GetConnection reply that arrived after its 2 s lookup gave up is still sitting in the channel.
+        emitResponse(connection, """{"c":5,"r":0,"p":{"i":"10.0.0.99"}}""")
+        emitResponse(connection, """{"c":1,"r":0,"p":{"i":"10.10.10.61"}}""")
+        val result = service.provision("MyNet", "password")
+
+        val success = assertIs<ProvisionResult.Success>(result)
+        assertEquals("10.10.10.61", success.ipAddress)
     }
 
     // -----------------------------------------------------------------------

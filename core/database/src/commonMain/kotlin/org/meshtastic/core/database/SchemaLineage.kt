@@ -46,11 +46,13 @@ object SchemaLineage {
             69 to "093e2ed61aefb4fa8f5a0cb6ddb25c06",
             70 to "4dccf3d7d9819f143bf02d0c51579c4e",
             71 to "6f531474fb35096d8d2affb532331e03",
+            72 to "23be92fd528660e22ad855c18bd17c2b",
         )
 
     /**
-     * Whether a file stamped [stamp] came from another schema line. Older shared versions migrate normally, and a newer
-     * version is a downgrade, which Room's destructive fallback already handles.
+     * Whether a file stamped [stamp] came from another schema line. Older shared versions migrate normally. A newer
+     * version has no migration path here, so its open fails and [DatabaseManager] backs a device database up before
+     * starting a fresh one.
      */
     fun isForeign(stamp: SchemaStamp): Boolean {
         val expected = IDENTITY_HASHES[stamp.version] ?: return false

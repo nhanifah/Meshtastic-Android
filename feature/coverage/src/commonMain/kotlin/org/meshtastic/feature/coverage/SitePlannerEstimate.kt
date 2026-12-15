@@ -23,6 +23,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import okio.FileSystem
 import okio.Path
+import org.meshtastic.core.common.util.ioDispatcher
 import org.meshtastic.feature.map.component.SitePlannerParams
 import org.meshtastic.feature.map.terrain.TerrainTileStore
 import kotlin.math.log10
@@ -56,23 +57,46 @@ suspend fun estimateCoverageGeoJson(
 
 /**
  * [estimateCoverageGeoJson] bound to the coverage compute dispatcher and its coverage terrain cache, falling back to
- * [offlineTerrain] when offline.
+ * [offlineTerrain] when offline. After each estimate the cache is trimmed to [CoverageTerrainBudget]'s cap.
  */
 @Composable
 fun rememberCoverageEstimate(offlineTerrain: List<RegionTerrain> = emptyList()): suspend (SitePlannerParams) -> String =
     remember(offlineTerrain) {
-        val store = TerrainTileStore(coverageFileSystem(), coverageTerrainDirectory())
+        val fileSystem = coverageFileSystem()
+        val dir = coverageTerrainDirectory()
+        val store = TerrainTileStore(fileSystem, dir)
+        val budget = CoverageTerrainBudget(fileSystem, dir)
         val estimate: suspend (SitePlannerParams) -> String = { params ->
-            estimateCoverageGeoJson(params, store, coverageComputeDispatcher, offlineTerrain)
+            try {
+                estimateCoverageGeoJson(params, store, coverageComputeDispatcher, offlineTerrain)
+            } finally {
+                withContext(NonCancellable + ioDispatcher) { trimCoverageTerrain(fileSystem, budget) }
+            }
         }
         estimate
     }
+
+/** Best-effort, like the cache's own writes: a failed trim is a larger cache until the next estimate. */
+private fun trimCoverageTerrain(fileSystem: FileSystem, budget: CoverageTerrainBudget) {
+    runCatching {
+        legacyCoverageTerrainDirectory()?.let { legacy ->
+            if (fileSystem.exists(legacy)) fileSystem.deleteRecursively(legacy)
+        }
+        budget.prune()
+    }
+}
 
 /**
  * Where coverage terrain is cached between launches. It's kept apart from downloaded offline map regions so a coverage
  * estimate never changes the size and tile count a region reports.
  */
 internal expect fun coverageTerrainDirectory(): Path
+
+/**
+ * Where an earlier version kept the coverage terrain cache, deleted on sight now that it has moved; null where it never
+ * moved.
+ */
+internal expect fun legacyCoverageTerrainDirectory(): Path?
 
 /** The platform file system the terrain cache lives on; common okio has no `FileSystem.SYSTEM`. */
 internal expect fun coverageFileSystem(): FileSystem

@@ -21,6 +21,7 @@ import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
 import kotlinx.coroutines.test.runTest
+import org.meshtastic.core.model.MessageStatus
 import java.io.File
 import kotlin.io.path.Path
 import kotlin.test.AfterTest
@@ -31,8 +32,8 @@ import kotlin.test.assertTrue
 /**
  * Creates the earliest exported schema (v3) and walks every auto-migration up to the current version, validating the
  * resulting schema against the exported JSON at each step. This is the guard that a broken migration would trip
- * *before* users hit [MeshtasticDatabase]'s `fallbackToDestructiveMigration(dropAllTables = false)`, which would
- * otherwise silently wipe their data.
+ * *before* users hit it: a missing path now fails the open (see [MigrationFallbackJvmTest]) instead of wiping data, so
+ * a gap here would lock users out of their database until a fixed build ships.
  *
  * Runs on the JVM target — so it is part of `:core:database:allTests` and executes in PR CI. The JVM
  * [MigrationTestHelper] reads the exported schemas straight from the module's `schemas/` directory, so no APK/asset
@@ -64,7 +65,8 @@ class MeshtasticDatabaseMigrationTest {
     @Test
     fun migrateAll() = runTest {
         helper.createDatabase(EARLIEST_SCHEMA_VERSION).close()
-        // Every bump is an @AutoMigration except the manual 52→53 (FTS rebuild) and 63→64 (no log table rebuild).
+        // Every bump is an @AutoMigration except the manual 52→53 (FTS rebuild), 63→64 (no log table rebuild) and
+        // 67→68 (backfilled query columns).
         helper.runMigrationsAndValidate(latestSchemaVersion(), MANUAL_MIGRATIONS).close()
     }
 
@@ -741,6 +743,72 @@ class MeshtasticDatabaseMigrationTest {
             }
     }
 
+    /**
+     * [MeshtasticDatabase.MIGRATION_71_72] adds its query columns in place and backfills them, so the hot lookups use
+     * their indexes on the very first launch after the upgrade: `packet.status` from the status name inside each row's
+     * JSON (a missing or unrecognized one reads as UNKNOWN), and `sfpp_prefix` on `packet` and `reactions` from
+     * `sfpp_hash`. Rows keep their rowids, because `packet` is never rebuilt under `packet_fts`.
+     */
+    @Test
+    fun queryColumnsBackfilledInPlace() = runTest {
+        helper.createDatabase(QUERY_COLUMNS_FROM_VERSION).use { connection ->
+            val statuses = listOf("\"QUEUED\"", "\"ENROUTE\"", "\"RECEIVED\"", "null", "\"SOMETHING_NEW\"")
+            statuses.forEachIndexed { index, status ->
+                val uuid = 100 - index
+                connection.execSQL(
+                    "INSERT INTO packet (uuid, myNodeNum, port_num, contact_key, received_time, data) VALUES " +
+                        "($uuid, 7, 1, '0^all', ${1000 + index}, '{\"bytes\":null,\"dataType\":1,\"status\":$status}')",
+                )
+            }
+            connection.execSQL(
+                "INSERT INTO packet (uuid, myNodeNum, port_num, contact_key, received_time, data, sfpp_hash) VALUES " +
+                    "(50, 7, 1, '0^all', 2000, '{\"bytes\":null,\"dataType\":1}', x'0102030405060708090A0B0C')",
+            )
+            connection.execSQL(
+                "INSERT INTO reactions (myNodeNum, reply_id, user_id, emoji, timestamp, sfpp_hash) " +
+                    "VALUES (7, 1001, '!0000abcd', '👍', 5000, x'0A0B0C')",
+            )
+        }
+
+        helper.runMigrationsAndValidate(QUERY_COLUMNS_TO_VERSION, MANUAL_MIGRATIONS).use { connection ->
+            val byTime = "FROM packet ORDER BY received_time"
+            assertEquals(
+                listOf("100", "99", "98", "97", "96", "50"),
+                queryColumn(connection, "SELECT uuid $byTime"),
+            )
+            assertEquals(
+                listOf(MessageStatus.QUEUED, MessageStatus.ENROUTE, MessageStatus.RECEIVED).map {
+                    it.ordinal.toString()
+                } + listOf("0", "0", "0"),
+                queryColumn(connection, "SELECT status $byTime"),
+            )
+            val queuePlan = queryPlan(connection, "SELECT * FROM packet WHERE status = 2 ORDER BY received_time")
+            assertTrue(queuePlan.any { "index_packet_status_received_time" in it }, queuePlan.toString())
+            assertTrue(queuePlan.none { "TEMP B-TREE" in it }, queuePlan.toString())
+
+            // The SF++ lookup key is the hash's first 8 bytes; a shorter hash is kept whole, as substr() returns it.
+            assertEquals(
+                listOf("", "", "", "", "", "0102030405060708"),
+                queryColumn(connection, "SELECT hex(sfpp_prefix) $byTime"),
+            )
+            assertEquals(listOf("0A0B0C"), queryColumn(connection, "SELECT hex(sfpp_prefix) FROM reactions"))
+            for (table in listOf("packet", "reactions")) {
+                val plan = queryPlan(connection, "SELECT * FROM $table WHERE sfpp_prefix = x'0102030405060708'")
+                assertTrue(plan.any { "index_${table}_sfpp_prefix" in it }, plan.toString())
+            }
+
+            val logIndexes = queryColumn(connection, "SELECT name FROM pragma_index_list('log')").toSet()
+            assertTrue("index_log_from_num" !in logIndexes && "index_log_port_num" !in logIndexes, "$logIndexes")
+            val logPlan =
+                queryPlan(
+                    connection,
+                    "SELECT * FROM log WHERE from_num = 1 AND port_num = 67 ORDER BY received_date DESC LIMIT 10",
+                )
+            assertTrue(logPlan.any { "index_log_from_num_port_num_received_date" in it }, logPlan.toString())
+            assertTrue(logPlan.none { "TEMP B-TREE" in it }, logPlan.toString())
+        }
+    }
+
     /** The `detail` column of `EXPLAIN QUERY PLAN` for [sql], one entry per plan step. */
     private fun queryPlan(connection: SQLiteConnection, sql: String): List<String> =
         connection.prepare("EXPLAIN QUERY PLAN $sql").use { statement ->
@@ -796,10 +864,17 @@ class MeshtasticDatabaseMigrationTest {
         const val REACTION_TRANSPORT_TO_VERSION = 67
         const val REACTION_RECEIPTS_FROM_VERSION = 67
         const val REACTION_RECEIPTS_TO_VERSION = 68
+        const val QUERY_COLUMNS_FROM_VERSION = 71
+        const val QUERY_COLUMNS_TO_VERSION = 72
         const val QUERY_PLAN_DETAIL_COLUMN = 3
 
-        /** Every hand-written migration, which a walk across 52→53 or 63→64 must be given. */
-        val MANUAL_MIGRATIONS = listOf(MeshtasticDatabase.MIGRATION_52_53, MeshtasticDatabase.MIGRATION_63_64)
+        /** Every hand-written migration, which a walk across 52→53, 63→64 or 71→72 must be given. */
+        val MANUAL_MIGRATIONS =
+            listOf(
+                MeshtasticDatabase.MIGRATION_52_53,
+                MeshtasticDatabase.MIGRATION_63_64,
+                MeshtasticDatabase.MIGRATION_71_72,
+            )
         const val PUBLIC_KEY_BYTES = 32
         const val STORED_CHANNEL_SET_HEX = "0A0612044D657368"
 

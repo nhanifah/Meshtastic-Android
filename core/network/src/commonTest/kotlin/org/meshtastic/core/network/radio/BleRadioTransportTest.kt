@@ -26,22 +26,32 @@ import dev.mokkery.verify.VerifyMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.meshtastic.core.ble.BleDevice
 import org.meshtastic.core.ble.BleScanner
 import org.meshtastic.core.ble.DisconnectReason
 import org.meshtastic.core.ble.MeshtasticBleConstants.FROMNUM_CHARACTERISTIC
 import org.meshtastic.core.ble.MeshtasticBleConstants.FROMRADIO_CHARACTERISTIC
 import org.meshtastic.core.ble.MeshtasticBleConstants.SERVICE_UUID
+import org.meshtastic.core.ble.MeshtasticBleConstants.TORADIO_CHARACTERISTIC
 import org.meshtastic.core.model.RadioNotConnectedException
 import org.meshtastic.core.repository.RadioInterfaceService
 import org.meshtastic.core.testing.CapturingLogWriter
@@ -53,6 +63,7 @@ import org.meshtastic.core.testing.FakeBluetoothRepository
 import org.meshtastic.core.testing.FakeRadioInterfaceService
 import org.meshtastic.core.testing.failBondAfterRecording
 import org.meshtastic.core.testing.failBondWith
+import kotlin.random.Random
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -100,6 +111,48 @@ class BleRadioTransportTest {
             // In a real test we'd verify the connection state,
             // but for now this confirms it works with the fakes.
             assertEquals(address, bleTransport.address)
+        } finally {
+            bleTransport.close()
+        }
+    }
+
+    /** TR-11: a first connect with no GATT session to drain must not sit through the 3 s reconnect settle delay. */
+    @Test
+    fun `first connect without a recent GATT release starts immediately`() = runTest {
+        val device = FakeBleDevice(address = address, name = "Test Device")
+        bluetoothRepository.bond(device)
+        scanner.emitDevice(device)
+        connection.connectException = RadioNotConnectedException("simulated failure")
+        val bleTransport = bleTransportOn(this, service)
+        bleTransport.gattReleaseTracker = GattReleaseTracker(clockMillis = { testScheduler.currentTime })
+
+        bleTransport.start()
+        try {
+            runCurrent()
+            assertEquals(1, connection.connectAndAwaitCalls, "the first attempt must not wait for the settle delay")
+        } finally {
+            bleTransport.close()
+        }
+    }
+
+    /** TR-11: a quick restart right after a GATT release still waits out the settle the firmware needs. */
+    @Test
+    fun `connect right after a GATT release still waits for the settle delay`() = runTest {
+        val device = FakeBleDevice(address = address, name = "Test Device")
+        bluetoothRepository.bond(device)
+        scanner.emitDevice(device)
+        connection.connectException = RadioNotConnectedException("simulated failure")
+        val tracker = GattReleaseTracker(clockMillis = { testScheduler.currentTime })
+        tracker.recordRelease(address)
+        val bleTransport = bleTransportOn(this, service)
+        bleTransport.gattReleaseTracker = tracker
+
+        bleTransport.start()
+        try {
+            runCurrent()
+            assertEquals(0, connection.connectAndAwaitCalls, "the firmware needs the settle after a recent release")
+            advanceTimeBy(BleReconnectPolicy.DEFAULT_SETTLE_DELAY.inWholeMilliseconds + 1)
+            assertEquals(1, connection.connectAndAwaitCalls)
         } finally {
             bleTransport.close()
         }
@@ -169,7 +222,7 @@ class BleRadioTransportTest {
     }
 
     @Test
-    fun `BLE write backlog rejection retains a transport warning on every rejection`() = runTest {
+    fun `BLE write backlog rejections warn once per interval with a count`() = runTest {
         val device = FakeBleDevice(address = address, name = "Test Device")
         bluetoothRepository.bond(device)
         scanner.emitDevice(device)
@@ -180,19 +233,57 @@ class BleRadioTransportTest {
 
         try {
             advanceTimeBy(4_000L)
-            // Keep the production queue bound private. Four admitted writes fill the current bounded queue; the test
-            // then verifies the externally observable behavior rather than widening a production constant for access.
-            repeat(4) { assertTrue(bleTransport.handleSendToRadio(byteArrayOf(it.toByte()))) }
+            // The write worker has not run yet, so the bounded backlog fills exactly.
+            repeat(BLE_MAX_PENDING_WRITES) { assertTrue(bleTransport.handleSendToRadio(byteArrayOf(it.toByte()))) }
 
             repeat(3) { attempt -> assertFalse(bleTransport.handleSendToRadio(byteArrayOf((99 + attempt).toByte()))) }
-            assertEquals(3, transportRejections.size)
-            assertTrue(
-                transportRejections.all { "BLE write backlog is full" in it },
-                "backlog pressure must stay warning-worthy on every rejected admission",
-            )
+            assertEquals(1, transportRejections.size, "a burst of refusals is one warning, not one per write")
+            assertTrue("BLE write backlog is full" in transportRejections.single())
             runCurrent()
         } finally {
             bleTransport.close()
+        }
+    }
+
+    /**
+     * TR-05: each write used to be its own coroutine racing for a write mutex, so on a multi-threaded dispatcher the
+     * radio saw writes in the order threads won the mutex, not the order they were sent. The fake peripheral, with
+     * random write latency on real threads, must receive 1,000 admitted writes in admission order. A full backlog may
+     * refuse a send; the caller retries that same send, so the order is still defined.
+     */
+    @Test
+    fun `a thousand writes with random latency reach the peripheral in admission order`() = runBlocking {
+        val device = FakeBleDevice(address = address, name = "Test Device")
+        bluetoothRepository.bond(device)
+        scanner.emitDevice(device)
+        val random = Random(seed = 11)
+        val recordLock = Mutex()
+        val received = mutableListOf<Int>()
+        connection.service.beforeWrite = { characteristic, data ->
+            if (characteristic.uuid == TORADIO_CHARACTERISTIC && data.size == 3 && data[0] == STRESS_MARKER) {
+                if (random.nextInt(4) == 0) delay(random.nextLong(0, 2)) else yield()
+                recordLock.withLock { received += ((data[1].toInt() and 0xFF) shl 8) or (data[2].toInt() and 0xFF) }
+            }
+        }
+        val transportScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val bleTransport = bleTransportOn(transportScope, FakeRadioInterfaceService())
+        bleTransport.gattReleaseTracker = GattReleaseTracker()
+        fun payload(index: Int) = byteArrayOf(STRESS_MARKER, (index shr 8).toByte(), index.toByte())
+
+        try {
+            bleTransport.start()
+            withContext(Dispatchers.Default) {
+                withTimeout(10.seconds) { while (!bleTransport.handleSendToRadio(payload(0))) delay(10) }
+                for (index in 1 until STRESS_SENDS) {
+                    while (!bleTransport.handleSendToRadio(payload(index))) yield()
+                }
+                withTimeout(30.seconds) { while (recordLock.withLock { received.size } < STRESS_SENDS) delay(5) }
+            }
+            assertEquals((0 until STRESS_SENDS).toList(), recordLock.withLock { received.toList() })
+        } finally {
+            connection.service.beforeWrite = null
+            bleTransport.close()
+            transportScope.cancel()
         }
     }
 
@@ -1129,6 +1220,9 @@ class BleRadioTransportTest {
         return attemptCost * attemptCount + backoffBeforeLast
     }
 }
+
+private const val STRESS_SENDS = 1_000
+private const val STRESS_MARKER: Byte = 0x5A
 
 private class ControllableBleScanner : BleScanner {
     var advertisedDevice: BleDevice? = null

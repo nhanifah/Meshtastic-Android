@@ -38,9 +38,6 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.meshtastic.core.ble.BleConnection
@@ -54,6 +51,7 @@ import org.meshtastic.core.ble.DisconnectReason
 import org.meshtastic.core.ble.MeshtasticBleConstants.SERVICE_UUID
 import org.meshtastic.core.ble.MeshtasticRadioProfile
 import org.meshtastic.core.ble.classifyBleException
+import org.meshtastic.core.ble.isBlePermissionFailure
 import org.meshtastic.core.ble.retryBleOperation
 import org.meshtastic.core.ble.toMeshtasticRadioProfile
 import org.meshtastic.core.common.util.nowMillis
@@ -81,8 +79,10 @@ private val CONNECTION_TIMEOUT = 15.seconds
 private val HEARTBEAT_DRAIN_DELAY = 200.milliseconds
 
 private val GATT_CLEANUP_TIMEOUT = 5.seconds
+
+/** Upper bound on toRadio writes waiting for the single write worker; shared with the stream transports. */
+internal const val BLE_MAX_PENDING_WRITES = StreamTransport.MAX_PENDING_SENDS
 private val BLE_WRITE_OPERATION_TIMEOUT = 10.seconds
-private const val BLE_MAX_PENDING_WRITES = 4
 private val BLE_OPERATION_DRAIN_TIMEOUT = 45.seconds
 
 // An active profile and one predecessor cleanup can each consume a drain budget before their bounded GATT releases.
@@ -185,14 +185,34 @@ class BleRadioTransport(
     private val connectionScope: CoroutineScope =
         CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext.job) + exceptionHandler)
     private val bleConnection: BleConnection = connectionFactory.create(connectionScope, address)
-    private val writeMutex: Mutex = Mutex()
-    private val writePermits = Semaphore(BLE_MAX_PENDING_WRITES)
     private val lifecycle =
         TransportLifecycleGate(
             "BLE",
             operationDrainTimeout = BLE_OPERATION_DRAIN_TIMEOUT,
             teardownTimeout = BLE_TEARDOWN_TIMEOUT,
         )
+
+    private class BleWrite(
+        val session: BleSession,
+        val packet: ByteArray,
+        val sessionLease: TransportLifecycleGate.OperationLease,
+        val transportLease: TransportLifecycleGate.OperationLease,
+    )
+
+    // One FIFO worker for every toRadio write (TR-05): the radio receives writes in the order they were admitted, and
+    // the backlog is bounded. It lives on connectionScope, which close() cancels only after admitted writes drained.
+    private val writeQueue =
+        SerialSendQueue<BleWrite>(
+            scope = connectionScope,
+            capacity = BLE_MAX_PENDING_WRITES,
+            label = "BleRadioTransport[${address.anonymize()}]",
+            send = { runBleWrite(it.session, it.packet) },
+            onFinished = {
+                it.sessionLease.release()
+                it.transportLease.release()
+            },
+        )
+    private val backlogFullReport = RateLimitedReport()
     private val activeSession = atomic<BleSession?>(null)
     private val sessionCleanupLock = SynchronizedObject()
     private var pendingSessionCleanup: Job? = null
@@ -220,7 +240,7 @@ class BleRadioTransport(
 
     // Guards against duplicate callbacks when multiple writes or a write + fromRadio failure
     // fire against the same stale session. Reset at the start of each attemptConnection().
-    // Write-path failures are serialized by writeMutex; fromRadio/logRadio .catch handlers run
+    // Write-path failures are serialized by the single write worker; fromRadio/logRadio .catch handlers run
     // on the flow collector coroutine and may race. Atomic CAS guarantees first-writer-wins —
     // only the caller that wins the compareAndSet(false, true) fires onDisconnect.
     private val sessionFailed = atomic(false)
@@ -229,6 +249,9 @@ class BleRadioTransport(
     // own the explicit-disconnect lifecycle and will close() us when the user picks a different device or
     // toggles the connection off; until then, retry forever with the policy's exponential-backoff cap (60 s).
     private val reconnectPolicy = BleReconnectPolicy(maxFailures = Int.MAX_VALUE)
+
+    /** Process-wide record of recent GATT releases; replaced in tests so wall-clock state cannot leak between them. */
+    internal var gattReleaseTracker: GattReleaseTracker = GattReleaseTracker.shared
 
     // Because the loop above never gives up, a stale platform GATT cache would otherwise retry forever without
     // recovering (issue #6685). This gate decides when a long failure streak has earned one cache refresh.
@@ -273,7 +296,8 @@ class BleRadioTransport(
                     } catch (e: Exception) {
                         val failureTime = (nowMillis - connectionStartTime).milliseconds
                         Logger.w(e) { "[${address.anonymize()}] Failed to connect after $failureTime" }
-                        BleReconnectPolicy.Outcome.Failed(e)
+                        // A revoked permission fails every retry identically; give up and tell the user (TR-06).
+                        BleReconnectPolicy.Outcome.Failed(e, isPermanent = e.isBlePermissionFailure())
                     }
                 },
                 onTransientDisconnect = { error ->
@@ -297,6 +321,9 @@ class BleRadioTransport(
                         callback.onDisconnect(isPermanent = true, errorMessage = msg)
                     }
                 },
+                // Settle only for what a recent GATT release still needs; a first connect starts at once (TR-11).
+                initialSettleDelay =
+                gattReleaseTracker.remainingSettle(address, BleReconnectPolicy.DEFAULT_SETTLE_DELAY),
             )
         }
     }
@@ -357,7 +384,10 @@ class BleRadioTransport(
         val state = bleConnection.connectAndAwait(device, CONNECTION_TIMEOUT)
 
         if (state !is BleConnectionState.Connected) {
-            throw RadioNotConnectedException("Failed to connect to device at address ${address.anonymize()}")
+            // Keep the platform cause so the attempt can be classified (a SecurityException is permanent).
+            val cause =
+                ((state as? BleConnectionState.Disconnected)?.reason as? DisconnectReason.ConnectionFailed)?.cause
+            throw RadioNotConnectedException("Failed to connect to device at address ${address.anonymize()}", cause)
         }
 
         // GATT cache invalidation has two triggers, both repaired the same way — refresh the platform's cached
@@ -445,6 +475,7 @@ class BleRadioTransport(
         val disconnectedState =
             bleConnection.connectionState.filterIsInstance<BleConnectionState.Disconnected>().first()
         val disconnectReason = disconnectedState.reason
+        gattReleaseTracker.recordRelease(address)
         if (isFullyConnected) {
             isFullyConnected = false
             onDisconnected(session)
@@ -468,7 +499,8 @@ class BleRadioTransport(
                 disconnectReason is DisconnectReason.LocalDisconnect
             }
         val connectionUptime = (nowMillis - gattConnectedAt).milliseconds
-        val wasStable = connectionUptime >= reconnectPolicy.minStableConnection
+        // An internal failure never counts as stable, however long the session ran; see isStableSession.
+        val wasStable = reconnectPolicy.isStableSession(connectionUptime, internalFailure)
 
         // Mirror the outcomes that make BleReconnectPolicy reset its own failure counter: both end the streak, so the
         // cache refresh must be re-armed here. It cannot be inferred from consecutiveFailures on the next attempt —
@@ -476,7 +508,7 @@ class BleRadioTransport(
         // without ever reaching the point where the counter is read.
         if (wasStable || wasIntentional) gattCacheInvalidationGate.onFailureStreakEnded()
 
-        if (!wasStable && !wasIntentional) {
+        if (!wasStable && !wasIntentional && internalFailure == null) {
             Logger.w {
                 "[${address.anonymize()}] Connection lasted only $connectionUptime " +
                     "(< ${reconnectPolicy.minStableConnection}) — treating as unstable"
@@ -755,49 +787,53 @@ class BleRadioTransport(
     override fun handleSendToRadio(p: ByteArray): Boolean = trySendToRadio(p, logUnavailable = true)
 
     private fun trySendToRadio(p: ByteArray, logUnavailable: Boolean): Boolean {
-        val transportLease = lifecycle.tryAcquire()
-        return if (transportLease == null) {
+        val transportLease = lifecycle.tryAcquire() ?: return false
+        val session = activeSession.value
+        val sessionLease = session?.lifecycle?.tryAcquire()
+        return if (session == null || sessionLease == null || activeSession.value !== session) {
+            sessionLease?.release()
+            transportLease.release()
+            if (logUnavailable) {
+                sendRejectionLogger(
+                    "[${address.anonymize()}] toRadio characteristic unavailable, cannot send ${p.size} bytes",
+                )
+            }
             false
         } else {
-            val session = activeSession.value
-            val sessionLease = session?.lifecycle?.tryAcquire()
-            val writePermit = session != null && sessionLease != null && writePermits.tryAcquire()
-            if (session == null || sessionLease == null || !writePermit || activeSession.value !== session) {
-                if (writePermit) writePermits.release()
-                sessionLease?.release()
-                transportLease.release()
-                if (!writePermit && session != null && sessionLease != null) {
-                    sendRejectionLogger(
-                        "[${address.anonymize()}] BLE write backlog is full, cannot admit ${p.size} bytes",
-                    )
-                } else if (logUnavailable) {
-                    sendRejectionLogger(
-                        "[${address.anonymize()}] toRadio characteristic unavailable, cannot send ${p.size} bytes",
-                    )
-                }
-                false
-            } else {
-                val sendJob = connectionScope.launch { runBleWrite(session, p) }
-                sendJob.invokeOnCompletion {
-                    writePermits.release()
-                    sessionLease.release()
-                    transportLease.release()
-                }
-                !sendJob.isCancelled
-            }
+            enqueueWrite(BleWrite(session, p, sessionLease, transportLease))
         }
     }
 
+    private fun enqueueWrite(write: BleWrite): Boolean {
+        val admitted = writeQueue.trySend(write)
+        if (!admitted) {
+            write.sessionLease.release()
+            write.transportLease.release()
+            // Rate-limited: a burst against a full backlog is one warning with a count, not one warning per write.
+            backlogFullReport.record()?.let { earlier ->
+                sendRejectionLogger(
+                    "[${address.anonymize()}] BLE write backlog is full, cannot admit ${write.packet.size} bytes " +
+                        "($earlier more refused since the last report)",
+                )
+            }
+        }
+        return admitted
+    }
+
     private suspend fun runBleWrite(session: BleSession, packet: ByteArray) {
-        // Admission bounds the number of queued writes. Start the per-write timeout only after this operation reaches
-        // the front of that bounded queue, so normal backlog does not masquerade as a dead BLE link. Four admitted
-        // writes at the worst-case 10s write bound fit inside the 45s lifecycle drain budget.
-        val completed = writeMutex.withLock {
+        // A write admitted for a generation that has since failed would only wait out its own timeout on a dead GATT
+        // handle; skipping it keeps a teardown drain bounded by one write timeout, whatever the backlog.
+        if (activeSession.value !== session) {
+            Logger.d { "[${address.anonymize()}] Skipping a queued write for a retired BLE profile generation" }
+            return
+        }
+        // The per-write timeout starts only when this write reaches the front of the FIFO queue, so normal backlog does
+        // not masquerade as a dead BLE link.
+        val completed =
             withTimeoutOrNull(BLE_WRITE_OPERATION_TIMEOUT) {
                 writePacket(session, packet)
                 true
             } == true
-        }
         if (!completed && activeSession.value === session) {
             handleFailure(RadioNotConnectedException("BLE write timed out after $BLE_WRITE_OPERATION_TIMEOUT"), session)
         }
@@ -954,6 +990,9 @@ class BleRadioTransport(
             throw e
         } catch (e: Exception) {
             Logger.w(e) { "[${address.anonymize()}] Failed to disconnect during $phase" }
+        } finally {
+            // The firmware needs the settle delay to drop its side before the next transport connects.
+            gattReleaseTracker.recordRelease(address)
         }
     }
 
@@ -966,20 +1005,22 @@ class BleRadioTransport(
     }
 
     private fun Throwable.toDisconnectReason(): Pair<Boolean, String> {
-        classifyBleException()?.let {
-            return it.isPermanent to it.message
+        if (isBlePermissionFailure()) return true to "Bluetooth permission denied; grant it and reconnect"
+        val bleInfo = classifyBleException()
+        return if (bleInfo != null) {
+            bleInfo.isPermanent to bleInfo.message
+        } else {
+            val msg =
+                when (this) {
+                    is RadioNotConnectedException -> this.message ?: "Device not found"
+
+                    is NoSuchElementException,
+                    is IllegalArgumentException,
+                    -> "Required characteristic missing"
+
+                    else -> this.message ?: this::class.simpleName ?: "Unknown"
+                }
+            false to msg
         }
-
-        val msg =
-            when (this) {
-                is RadioNotConnectedException -> this.message ?: "Device not found"
-
-                is NoSuchElementException,
-                is IllegalArgumentException,
-                -> "Required characteristic missing"
-
-                else -> this.message ?: this::class.simpleName ?: "Unknown"
-            }
-        return false to msg
     }
 }

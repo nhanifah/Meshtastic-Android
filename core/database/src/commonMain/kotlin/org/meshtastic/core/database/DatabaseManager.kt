@@ -556,8 +556,8 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
         }
 
     /**
-     * Opens [dbName] for a switch, moving a corrupt device database aside instead of publishing it. Caller holds
-     * [mutex].
+     * Opens [dbName] for a switch, moving a corrupt device database aside — or backing up one this build has no
+     * migration for, keeping its rows in `<db>.bak-<millis>` — instead of publishing it. Caller holds [mutex].
      *
      * Room runs migrations on a pool's first connection, so a corrupt file otherwise fails the first query after every
      * launch and the app never gets past it. Only a pool built here is probed: nothing else holds it yet, so it can be
@@ -571,7 +571,7 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
         val failure =
             try {
                 val opened = cached ?: withContext(dispatchers.io) { getOrOpenDatabase(dbName, moveMarkedAside = true) }
-                (if (isNewDevicePool) corruptionOnOpen(opened) else null).also { probeFinished = true }
+                (if (isNewDevicePool) unusableOnOpen(opened) else null).also { probeFinished = true }
             } finally {
                 // A cancelled open or probe leaves an unprobed, unpublished pool cached: evict it so the next switch
                 // probes again. Only a pool this call created, so a published one is never closed here.
@@ -587,9 +587,22 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
         // while any instance on this name is open: this pool if it failed to close, or an older detached one.
         val closed = closeUnpublishedDatabase(dbName, db)
         if (!closed || detachedDatabases.any { it.dbName == dbName }) throw failure
-        val asideSuffix = "$CORRUPT_ASIDE_MARKER$nowMillis"
-        withContext(dispatchers.io) { moveDatabaseFilesAside(dbName, asideSuffix) }
-        Exceptions.report(failure, "database-corrupt", "Moved a corrupt device database aside and started a new one")
+        if (isDbCorruptException(failure)) {
+            val asideSuffix = "$CORRUPT_ASIDE_MARKER$nowMillis"
+            withContext(dispatchers.io) { moveDatabaseFilesAside(dbName, asideSuffix) }
+            Exceptions.report(
+                failure,
+                "database-corrupt",
+                "Moved a corrupt device database aside and started a new one",
+            )
+        } else {
+            withContext(dispatchers.io) { moveDatabaseFilesToBackup(dbName, "$BACKUP_ASIDE_MARKER$nowMillis") }
+            Exceptions.report(
+                failure,
+                "database-unopenable",
+                "Backed up a device database this build cannot migrate and started a new one",
+            )
+        }
         return withContext(dispatchers.io) { getOrOpenDatabase(dbName) }
     }
 
@@ -609,15 +622,19 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
         )
     }
 
-    /** The corruption failure from opening [database], or null when it opens or fails for any other reason. */
+    /**
+     * The failure that makes [database] unusable on every open — a corrupt file, or a schema this build has no
+     * migration path for (a downgrade from a newer build) — or null when it opens or fails for any other, possibly
+     * transient, reason.
+     */
     @Suppress("TooGenericExceptionCaught")
-    private suspend fun corruptionOnOpen(database: MeshtasticDatabase): Exception? = try {
+    private suspend fun unusableOnOpen(database: MeshtasticDatabase): Exception? = try {
         withContext(dispatchers.io) { probeDatabaseOpen(database) }
         null
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        e.takeIf { isDbCorruptException(it) }
+        e.takeIf { isDbCorruptException(it) || isMigrationUnavailableException(it) }
     }
 
     /**
@@ -703,6 +720,23 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
         for (file in sidecars + dbFile) {
             if (fileSystem.exists(file)) fileSystem.atomicMove(file, DatabaseBackup.sibling(file, suffix))
         }
+    }
+
+    /**
+     * Renames [dbName]'s files to a backup set SQLite opens as one database: `<db><suffix>` with its own
+     * `<db><suffix>-wal`/`-shm`, so rows still in the write-ahead log stay readable from the backup. A rename keeps
+     * every original byte and needs no free space, unlike a copy or `VACUUM INTO`, which also cannot run on a file Room
+     * refuses to open. The database moves last, as in [moveDatabaseFilesAside]. Nothing may hold [dbName] open.
+     */
+    private fun moveDatabaseFilesToBackup(dbName: String, suffix: String) {
+        val fileSystem = getFileSystem()
+        val dbFile = databaseFileFor(dbName)
+        val backup = DatabaseBackup.sibling(dbFile, suffix)
+        for (sidecar in listOf("-wal", "-shm", "-journal")) {
+            val file = DatabaseBackup.sibling(dbFile, sidecar)
+            if (fileSystem.exists(file)) fileSystem.atomicMove(file, DatabaseBackup.sibling(backup, sidecar))
+        }
+        if (fileSystem.exists(dbFile)) fileSystem.atomicMove(dbFile, backup)
     }
 
     private fun checkOpen() {
@@ -1925,6 +1959,9 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
          */
         private const val WRITER_DRAIN_TIMEOUT_MS = 5_000L
         private const val WRITER_GATE_TIMEOUT_MS = 30_000L
+
+        /** Upper bound on [forEachInactiveDeviceDb]'s work per database while it holds the manager mutex. */
+        private const val MAINTENANCE_PER_DB_TIMEOUT_MS = 30_000L
         val DB_TERMS = listOf("pool", "database", "connection", "sqlite")
 
         private const val SQLITE_BUSY_PHRASE = "database is locked"
@@ -1951,12 +1988,29 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
         private const val FOREIGN_SCHEMA_TAG = "foreign-schema-"
 
         /**
+         * Infix of an intact database this build cannot open, kept as a backup; such files are never device databases.
+         */
+        private const val BACKUP_ASIDE_MARKER = ".bak-"
+
+        /** Room's message when no migration path reaches this build's schema, which includes every downgrade. */
+        private const val MIGRATION_NOT_FOUND_PHRASE = "was required but not found"
+
+        /**
          * A main database file in the database directory, so each database appears once: not a Room sidecar
-         * (`-wal`/`-shm`/`-journal`), a lock file, or a corrupt file moved aside.
+         * (`-wal`/`-shm`/`-journal`), a lock file, a corrupt file moved aside, or the backup of an unopenable one.
          */
         fun isDatabaseFileName(name: String): Boolean = name.startsWith(DatabaseConstants.DB_PREFIX) &&
             listOf("-wal", "-shm", "-journal", ".lck").none { name.endsWith(it) } &&
-            CORRUPT_ASIDE_MARKER !in name
+            CORRUPT_ASIDE_MARKER !in name &&
+            BACKUP_ASIDE_MARKER !in name
+
+        /**
+         * Room found no migration from the file's `user_version` to this build's schema: a database written by a newer
+         * build (a beta, then a downgrade) or one older than the destructive-fallback range. Every open fails the same
+         * way, so retrying never helps.
+         */
+        fun isMigrationUnavailableException(e: Throwable): Boolean = generateSequence(e) { it.cause }
+            .any { it is IllegalStateException && it.message?.contains(MIGRATION_NOT_FOUND_PHRASE) == true }
 
         /**
          * A damaged or non-SQLite file. Matches codes exactly, so `SQLITE_CORRUPT_VTAB` (267) and
@@ -2038,6 +2092,51 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
         }
     }
 
+    /**
+     * Visits each inactive device database under [mutex], one at a time, so no switch, eviction, merge or retirement
+     * can open, move or delete it while [block] runs; the lock is released between databases. Open pools are reused; a
+     * file without one gets a pool for the call, closed afterwards. Detached and retired databases are skipped, and a
+     * database whose open or [block] fails is logged and skipped (an unopenable one is left for its next switch).
+     */
+    @Suppress("TooGenericExceptionCaught")
+    override suspend fun forEachInactiveDeviceDb(block: suspend (MeshtasticDatabase) -> Unit) = withManagerOperation {
+        val names = mutex.withLock { (openDeviceDbNamesLocked() + deviceDbNamesLocked()).distinct() }
+        for (name in names) {
+            currentCoroutineContext().ensureActive()
+            mutex.withLock {
+                checkOpen()
+                val skip =
+                    name == currentDbName ||
+                        name in logicallyRetired ||
+                        detachedDatabases.any { it.dbName == name } ||
+                        (dbCache[name] == null && !dbFileExistsFor(name))
+                if (skip) return@withLock
+                val cached = dbCache[name]
+                var opened: MeshtasticDatabase? = null
+                try {
+                    val db = cached ?: withContext(dispatchers.io) { newDatabase(name) }.also { opened = it }
+                    // The switch path waits on this lock, so a wedged pool must not hold it for good. Work stopped
+                    // here resumes on the next pass: callers commit in batches.
+                    withTimeoutOrNull(MAINTENANCE_PER_DB_TIMEOUT_MS) { block(db) }
+                        ?: Logger.w { "Maintenance on device DB ${anonymizeDbName(name)} timed out; resumes next pass" }
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (failure: Exception) {
+                    Logger.w(failure) { "Maintenance skipped device DB ${anonymizeDbName(name)}" }
+                } finally {
+                    opened?.let { closeUnpublishedDatabase(name, it) }
+                }
+            }
+        }
+    }
+
+    private fun dbFileExistsFor(dbName: String): Boolean = getFileSystem().exists(databaseFileFor(dbName))
+
+    /** Device databases with an open pool in [dbCache], excluding retired/legacy/default. Caller holds [mutex]. */
+    private fun openDeviceDbNamesLocked(): List<String> = dbCache.keys.filterNot {
+        it in logicallyRetired || it == DatabaseConstants.LEGACY_DB_NAME || it == DatabaseConstants.DEFAULT_DB_NAME
+    }
+
     override suspend fun cachedDeviceDbCount(): Int = withManagerOperation {
         withContext(dispatchers.io) { mutex.withLock { deviceDbNamesLocked().size } }
     }
@@ -2049,8 +2148,9 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
             val activeDbName = currentDbName
             val limit = getCurrentCacheLimit()
             val pendingRouteNames = pendingRouteDbNames(datastore.data.first())
-            // Only enforce the limit over device-specific DBs.
-            val deviceDbs = deviceDbNamesLocked()
+            // The limit bounds open device pools, not files: an evicted device keeps its database (chat history) on
+            // disk and gets a new pool when it is switched back to (DB-06).
+            val deviceDbs = openDeviceDbNamesLocked()
 
             if (deviceDbs.size <= limit) return@withLock
             val usageSnapshot = deviceDbs.associateWith { lastUsed(it) }
@@ -2079,9 +2179,7 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
             evictableVictims.forEach { name ->
                 try {
                     closeCachedDatabase(name)
-                    deleteDatabaseFilesAndMark(name)
-                    datastore.edit { it.remove(lastUsedKey(name)) }
-                    Logger.i { "Evicted cached DB ${anonymizeDbName(name)}" }
+                    Logger.i { "Closed LRU device DB pool ${anonymizeDbName(name)}; its file is kept" }
                 } catch (cancellation: CancellationException) {
                     throw cancellation
                 } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {

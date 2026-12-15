@@ -24,15 +24,20 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import co.touchlab.kermit.Logger
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.update
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -73,6 +78,7 @@ import org.meshtastic.core.ui.util.AlertManager
 import org.meshtastic.core.ui.util.toMessageRes
 import org.meshtastic.core.ui.viewmodel.safeLaunch
 import org.meshtastic.core.ui.viewmodel.stateInWhileSubscribed
+import org.meshtastic.feature.node.detail.NodeDetailUiState
 import org.meshtastic.feature.node.detail.NodeRequestActions
 import org.meshtastic.feature.node.domain.usecase.GetNodeDetailsUseCase
 import org.meshtastic.feature.node.model.MetricsState
@@ -110,20 +116,25 @@ open class MetricsViewModel(
 
     private val tracerouteOverlayCache = MutableStateFlow<Map<Int, TracerouteOverlay>>(emptyMap())
 
-    val state: StateFlow<MetricsState> =
+    /**
+     * One subscription to the node details, shared by every state below. The use case combines seven database flows and
+     * re-filters every log on each emission, so each separate caller ran all of that again; it runs on the default
+     * dispatcher, away from the frames.
+     */
+    private val nodeDetails: Flow<NodeDetailUiState?> =
         activeNodeId
-            .flatMapLatest { nodeId ->
-                if (nodeId == null) return@flatMapLatest flowOf(MetricsState.Empty)
-                getNodeDetailsUseCase(nodeId).map { it.metricsState }
-            }
+            .flatMapLatest { nodeId -> if (nodeId == null) flowOf(null) else getNodeDetailsUseCase(nodeId) }
+            .flowOn(dispatchers.default)
+            .shareIn(viewModelScope, SharingStarted.WhileSubscribed(SHARE_STOP_MS), replay = 1)
+
+    val state: StateFlow<MetricsState> =
+        nodeDetails
+            .map { it?.metricsState ?: MetricsState.Empty }
             .stateInWhileSubscribed(initialValue = MetricsState.Empty)
 
     private val environmentState: StateFlow<EnvironmentMetricsState> =
-        activeNodeId
-            .flatMapLatest { nodeId ->
-                if (nodeId == null) return@flatMapLatest flowOf(EnvironmentMetricsState())
-                getNodeDetailsUseCase(nodeId).map { it.environmentState }
-            }
+        nodeDetails
+            .map { it?.environmentState ?: EnvironmentMetricsState() }
             .stateInWhileSubscribed(initialValue = EnvironmentMetricsState())
 
     private val _timeFrame = MutableStateFlow(TimeFrame.TWENTY_FOUR_HOURS)
@@ -191,6 +202,8 @@ open class MetricsViewModel(
                 .filter { (it.received_date / 1000) >= threshold }
                 .mapNotNull { log -> decodePaxFromLog(log)?.let { log to it } }
         }
+            // Every row is a protobuf decode, re-run on each new sample and time-frame change.
+            .flowOn(dispatchers.default)
             .stateInWhileSubscribed(emptyList())
 
     val lastTraceRouteTime: StateFlow<Long?> = nodeRequestActions.lastTracerouteTime
@@ -648,3 +661,6 @@ $trkpts    </trkseg>
 private const val COORDINATE_DECIMALS = 7
 
 private const val HEADING_DECIMALS = 2
+
+/** How long the shared node details outlive their last subscriber: a configuration change resubscribes within it. */
+private const val SHARE_STOP_MS = 5_000L

@@ -313,12 +313,11 @@ class MeshConnectionManagerImpl(
         armedStageGuard.value = null
         lockdownCoordinator.onConnect()
         // Send a wake-up heartbeat before the config request. The firmware may be in a
-        // power-saving state where the NimBLE callback context needs warming up. The 100ms
-        // delay ensures the heartbeat BLE write is enqueued before the want_config_id
-        // (sendToRadio is fire-and-forget through async coroutine launches).
+        // power-saving state where the NimBLE callback context needs warming up. Every transport
+        // writes through one FIFO worker (TR-05), so enqueueing the heartbeat first is enough for
+        // it to reach the radio, and complete, before want_config_id; no settle sleep is needed.
         preHandshakeJob = scope.handledLaunch {
             heartbeatSender.sendHeartbeat("pre-handshake")
-            delay(PRE_HANDSHAKE_SETTLE_MS)
             Logger.i { "Starting mesh handshake (Stage 1)" }
             startConfigOnly()
         }
@@ -885,15 +884,6 @@ class MeshConnectionManagerImpl(
         // disconnected, regardless of the device's ls_secs configuration. Without this
         // cap, routers (ls_secs=3600) leave the UI in DeviceSleep for over an hour.
         private const val MAX_SLEEP_TIMEOUT_SECONDS = 300
-
-        /**
-         * Delay between the pre-handshake heartbeat and the want_config_id send.
-         *
-         * Ensures the heartbeat BLE write completes and the firmware's NimBLE callback context is warmed up before the
-         * config request arrives. 100ms is well above observed ESP32 task scheduling latency (~10–50ms) while adding
-         * negligible connection latency.
-         */
-        private const val PRE_HANDSHAKE_SETTLE_MS = 100L
 
         internal const val MAX_POST_HANDSHAKE_ADMISSION_ATTEMPTS = 8
         private val POST_HANDSHAKE_ADMISSION_INITIAL_RETRY_DELAY = 1.seconds

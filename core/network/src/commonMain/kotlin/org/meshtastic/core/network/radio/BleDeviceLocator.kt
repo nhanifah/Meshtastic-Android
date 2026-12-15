@@ -125,7 +125,10 @@ internal class BleDeviceLocator(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Logger.v(e) { "[${address.anonymize()}] Scan failed (timeout=$timeout)" }
+        // Warn, not verbose: a scan that fails (rather than finding nothing) usually means a revoked scan
+        // permission or a throttled scanner, which the user may need to fix. Bonded devices still fall back to
+        // autoConnect (TR-06).
+        Logger.w(e) { "[${address.anonymize()}] Scan failed (timeout=$timeout)" }
         null
     }
 }

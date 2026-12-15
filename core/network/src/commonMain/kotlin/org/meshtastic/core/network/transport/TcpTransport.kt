@@ -40,10 +40,10 @@ import kotlinx.io.IOException
 import org.meshtastic.core.common.util.handledLaunch
 import org.meshtastic.core.common.util.nowMillis
 import org.meshtastic.core.di.CoroutineDispatchers
-import org.meshtastic.core.model.util.TimeConstants
 import org.meshtastic.core.model.util.anonymizePublicHost
 import org.meshtastic.proto.ToRadio
 import kotlin.concurrent.Volatile
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Decides whether to reset the reconnect backoff based on session data and uptime.
@@ -92,7 +92,12 @@ class TcpTransport(
          */
         const val MAX_RECONNECT_RETRIES = Int.MAX_VALUE
         const val MIN_BACKOFF_MILLIS = 1_000L
-        const val MAX_BACKOFF_MILLIS = 5 * 60 * 1_000L
+
+        /**
+         * Reconnect backoff cap. Matches the BLE policy's 60 s: a user-facing link should not sit idle for minutes
+         * after the radio comes back. Delays are jittered (see [reconnectBackoff]).
+         */
+        const val MAX_BACKOFF_MILLIS = 60 * 1_000L
 
         /** Per-read inactivity timeout. Combined with [SOCKET_RETRIES] this gives the 90s idle-disconnect window. */
         const val SOCKET_TIMEOUT_MS = 5_000L
@@ -149,6 +154,17 @@ class TcpTransport(
 
     private val heartbeatNonce = atomic(HeartbeatSender.FIRST_NONCE)
 
+    /** Reconnect schedule; a test seam so retry timing can be driven with a seeded random and virtual time. */
+    internal var reconnectBackoff: ReconnectBackoff =
+        ReconnectBackoff(
+            initial = MIN_BACKOFF_MILLIS.milliseconds,
+            max = MAX_BACKOFF_MILLIS.milliseconds,
+            jitter = ReconnectBackoff.Jitter.Equal,
+        )
+
+    /** One connect-and-read cycle; a test seam so the retry loop can run without real sockets. */
+    internal var connectAttempt: suspend (String) -> Boolean = { connectAndRead(it) }
+
     /** Whether the transport is currently connected. */
     val isConnected: Boolean
         get() = connected && socket?.socketContext?.isActive == true
@@ -204,12 +220,11 @@ class TcpTransport(
     @Suppress("NestedBlockDepth", "SuspendFunSwallowedCancellation")
     private suspend fun connectWithRetry(address: String) {
         var retryCount = 1
-        var backoff = MIN_BACKOFF_MILLIS
 
         while (retryCount <= MAX_RECONNECT_RETRIES) {
             val hadData =
                 try {
-                    connectAndRead(address)
+                    connectAttempt(address)
                 } catch (ex: TimeoutCancellationException) {
                     Logger.w(ex) { "$logTag: [${address.anonymizePublicHost()}] TCP connect timed out" }
                     disconnectSocket()
@@ -245,20 +260,17 @@ class TcpTransport(
                         "(${sessionUptime}ms)"
                 }
                 retryCount = 1
-                backoff = MIN_BACKOFF_MILLIS
             } else if (hadData) {
-                val backoffSec = backoff / TimeConstants.MS_PER_SEC
                 Logger.d {
                     "$logTag: [${address.anonymizePublicHost()}] Short session (${sessionUptime}ms); " +
-                        "keeping backoff at ${backoffSec}s"
+                        "keeping backoff at ${reconnectBackoff.ceiling(retryCount)}"
                 }
             }
 
-            val delaySec = backoff / TimeConstants.MS_PER_SEC
-            Logger.i { "$logTag: [${address.anonymizePublicHost()}] Reconnect #$retryCount in ${delaySec}s" }
+            val backoff = reconnectBackoff.delayFor(retryCount)
+            Logger.i { "$logTag: [${address.anonymizePublicHost()}] Reconnect #$retryCount in $backoff" }
             delay(backoff)
             retryCount++
-            backoff = minOf(backoff * 2, MAX_BACKOFF_MILLIS)
         }
     }
 
